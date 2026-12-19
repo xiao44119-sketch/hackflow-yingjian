@@ -1,0 +1,914 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AdventureX Gallery 16:9 封面生成器 — 小猫 MOSS具身悬赏追踪战车</title>
+<style>
+  :root {
+    --bg: #05080f;
+    --panel: #0c1220;
+    --border: rgba(255, 176, 32, 0.28);
+    --border-soft: rgba(255, 255, 255, 0.1);
+    --gold: #ffb020;
+    --gold-bright: #ffd97d;
+    --cyan: #22d3ee;
+    --crimson: #ff4d5a;
+    --text: #f3f6fc;
+    --sub: #9aa7c4;
+    --font: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, sans-serif;
+    --mono: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: 360px 1fr;
+    gap: 0;
+  }
+
+  /* Sidebar Controls */
+  .sidebar {
+    background: var(--panel);
+    border-right: 1px solid var(--border-soft);
+    padding: 20px;
+    overflow-y: auto;
+    max-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .title-block h1 {
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--gold-bright);
+  }
+  .title-block p {
+    font-size: 12px;
+    color: var(--sub);
+    margin-top: 4px;
+    line-height: 1.5;
+  }
+
+  .card {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border-soft);
+    border-radius: 12px;
+    padding: 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .card-title {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    color: var(--cyan);
+    text-transform: uppercase;
+  }
+
+  label.field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--sub);
+  }
+
+  input[type="text"], select {
+    background: #060a12;
+    border: 1px solid var(--border-soft);
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-family: var(--font);
+    outline: none;
+  }
+
+  input[type="text"]:focus, select:focus {
+    border-color: var(--gold);
+  }
+
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--gold);
+    cursor: pointer;
+  }
+
+  .row-between {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--sub);
+  }
+
+  .dropzone {
+    border: 1.5px dashed var(--border);
+    border-radius: 10px;
+    padding: 14px 12px;
+    text-align: center;
+    background: rgba(255, 176, 32, 0.05);
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .dropzone:hover, .dropzone.dragover {
+    background: rgba(255, 176, 32, 0.12);
+    border-color: var(--gold-bright);
+  }
+  .dropzone strong { display: block; font-size: 13px; color: var(--gold-bright); }
+  .dropzone span { font-size: 11px; color: var(--sub); }
+
+  .btn {
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid var(--border-soft);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+    transition: all 0.2s;
+  }
+  .btn:hover { border-color: var(--gold); color: var(--gold-bright); }
+
+  .btn-primary {
+    background: linear-gradient(135deg, #ffe291 0%, #ffb020 60%, #ff8800 100%);
+    color: #090b10;
+    border: 1px solid #fff3c4;
+    padding: 13px 16px;
+    font-size: 14px;
+    box-shadow: 0 0 24px rgba(255, 176, 32, 0.35);
+  }
+  .btn-primary:hover {
+    color: #090b10;
+    transform: translateY(-1px);
+    box-shadow: 0 0 34px rgba(255, 176, 32, 0.58);
+  }
+
+  .toggle-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .toggle-pill input { width: 16px; height: 16px; accent-color: var(--cyan); cursor: pointer; }
+
+  /* Preview Stage */
+  .stage-area {
+    padding: 24px 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    background:
+      radial-gradient(circle at 50% 45%, rgba(255, 176, 32, 0.06), transparent 60%),
+      linear-gradient(rgba(255,255,255,0.018) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.018) 1px, transparent 1px);
+    background-size: 100% 100%, 40px 40px, 40px 40px;
+  }
+
+  .canvas-shell {
+    width: 100%;
+    max-width: 1040px;
+    aspect-ratio: 16 / 9;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+    background: #04060b;
+  }
+
+  canvas#cover-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .spec-bar {
+    width: 100%;
+    max-width: 1040px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--sub);
+    background: rgba(12, 18, 32, 0.85);
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border-soft);
+  }
+
+  .spec-pill {
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(255, 176, 32, 0.14);
+    color: var(--gold-bright);
+    border: 1px solid var(--border);
+  }
+
+  @media (max-width: 960px) {
+    body { grid-template-columns: 1fr; }
+    .sidebar { max-height: none; border-right: none; border-bottom: 1px solid var(--border-soft); }
+  }
+</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="title-block">
+      <h1>🎨 AdventureX 16:9 封面生成器</h1>
+      <p>精准匹配 <strong>1600×900 (16:9)</strong> 画廊封面规范；所有标题与核心视觉自动居中锁在 <strong>4:3 (1200×900)</strong> 移动端安全区内，导出时自动隐藏参考线。</p>
+    </div>
+
+    <div class="card">
+      <div class="card-title">01 · 安全区与导出</div>
+      <label class="toggle-pill">
+        <input type="checkbox" id="chk-safezone" checked />
+        <span>显示 4:3 移动端安全区参考线 (左右各裁 12.5%)</span>
+      </label>
+      <button class="btn btn-primary" id="btn-export">⬇ 导出 1600×900 高清封面 PNG</button>
+    </div>
+
+    <div class="card">
+      <div class="card-title">02 · 实机照片无缝融合 (可选)</div>
+      <div class="dropzone" id="dropzone">
+        <strong>📷 点击或拖入「松果 CAM + R1 战车」实拍图</strong>
+        <span>自动叠加漫威暖金全息 HUD 框与边缘融合光效</span>
+        <input type="file" id="file-photo" accept="image/*" style="display:none;" />
+      </div>
+      <div id="photo-controls" style="display:none;flex-direction:column;gap:8px;">
+        <div class="row-between"><span>照片缩放</span><span id="val-scale">100%</span></div>
+        <input type="range" id="rng-scale" min="60" max="180" value="108" />
+        <div class="row-between"><span>垂直微调</span><span id="val-offsety">0px</span></div>
+        <input type="range" id="rng-offsety" min="-180" max="180" value="0" />
+        <div class="row-between"><span>全息辉光融合度</span><span id="val-blend">32%</span></div>
+        <input type="range" id="rng-blend" min="0" max="75" value="32" />
+        <button class="btn" id="btn-clear-photo">✕ 移除实拍图（切回纯全息神经核）</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">03 · 文案与视觉光谱</div>
+      <label class="field">
+        <span>顶部赛事徽章</span>
+        <input type="text" id="inp-badge" value="HACKFLOWS·S1 青岛 · 48H 原创具身 AI" />
+      </label>
+      <label class="field">
+        <span>主标题第一行</span>
+        <input type="text" id="inp-title1" value="小猫 MOSS· 具身悬赏战车" />
+      </label>
+      <label class="field">
+        <span>主标题第二行 / 核心卖点</span>
+        <input type="text" id="inp-title2" value="当「小猫 MOSS」长出四只轮子" />
+      </label>
+      <label class="field">
+        <span>副标题一句话</span>
+        <input type="text" id="inp-sub" value="一张照片 · 几厘钱悬赏 · 全双工语音满场锁定主办方" />
+      </label>
+      <label class="field">
+        <span>底部技术栈标签（逗号分隔，最多 3 个）</span>
+        <input type="text" id="inp-tags" value="松果 CAM MiniCPM-o 5, 地瓜 RDK X5 30FPS, TokenPay ¥0.00023" />
+      </label>
+      <label class="field">
+        <span>全息光谱主题</span>
+        <select id="sel-theme">
+          <option value="amber" selected>漫威暖金琥珀 (Stark Amber · 推荐)</option>
+          <option value="cyan">战术雷达扫描青 (Tactical Cyan)</option>
+          <option value="crimson">目标锁定赤金红 (Lock-On Crimson)</option>
+        </select>
+      </label>
+    </div>
+  </aside>
+
+  <main class="stage-area">
+    <div class="canvas-shell">
+      <canvas id="cover-canvas" width="1600" height="900"></canvas>
+    </div>
+    <div class="spec-bar">
+      <div><span class="spec-pill">1600 × 900 px (16:9)</span> &nbsp;安全区中心：x = 200 ~ 1400 (1200 × 900 · 4:3)</div>
+      <div id="status-msg" style="color:var(--cyan);">READY · 导出 PNG 自动移除安全参考线</div>
+    </div>
+  </main>
+
+<script>
+(function () {
+  'use strict';
+
+  var W = 1600;
+  var H = 900;
+  var SAFE_L = 200; // 12.5% of 1600
+  var SAFE_R = 1400; // 87.5% of 1600
+
+  var canvas = document.getElementById('cover-canvas');
+  var ctx = canvas.getContext('2d');
+
+  var THEMES = {
+    amber: {
+      primary: '#ffb020',
+      bright: '#ffe291',
+      secondary: '#22d3ee',
+      glowRgba: 'rgba(255, 176, 32, ',
+      secRgba: 'rgba(34, 211, 238, '
+    },
+    cyan: {
+      primary: '#22d3ee',
+      bright: '#a5f3fc',
+      secondary: '#ffb020',
+      glowRgba: 'rgba(34, 211, 238, ',
+      secRgba: 'rgba(255, 176, 32, '
+    },
+    crimson: {
+      primary: '#ff4d5a',
+      bright: '#ffb3b8',
+      secondary: '#ffb020',
+      glowRgba: 'rgba(255, 77, 90, ',
+      secRgba: 'rgba(255, 176, 32, '
+    }
+  };
+
+  var uploadedImg = null;
+
+  var els = {
+    safezone: document.getElementById('chk-safezone'),
+    badge: document.getElementById('inp-badge'),
+    title1: document.getElementById('inp-title1'),
+    title2: document.getElementById('inp-title2'),
+    sub: document.getElementById('inp-sub'),
+    tags: document.getElementById('inp-tags'),
+    theme: document.getElementById('sel-theme'),
+    scale: document.getElementById('rng-scale'),
+    offsety: document.getElementById('rng-offsety'),
+    blend: document.getElementById('rng-blend'),
+    valScale: document.getElementById('val-scale'),
+    valOffsetY: document.getElementById('val-offsety'),
+    valBlend: document.getElementById('val-blend'),
+    photoControls: document.getElementById('photo-controls'),
+    statusMsg: document.getElementById('status-msg')
+  };
+
+  // Precomputed deterministic starfield + volumetric sphere nodes
+  var stars = [];
+  for (var i = 0; i < 110; i++) {
+    var seed = (i * 9301 + 49297) % 233280;
+    var r1 = seed / 233280;
+    var seed2 = (seed * 9301 + 49297) % 233280;
+    var r2 = seed2 / 233280;
+    stars.push({ x: r1 * W, y: r2 * H, r: 0.8 + (i % 3) * 0.7, a: 0.15 + (i % 5) * 0.08 });
+  }
+
+  var spherePts = [];
+  var N = 170;
+  var ga = Math.PI * (3 - Math.sqrt(5));
+  for (var k = 0; k < N; k++) {
+    var py = 1 - (k / (N - 1)) * 2;
+    var rad = Math.sqrt(1 - py * py);
+    var th = ga * k;
+    var sh = (k % 3 === 0) ? 1.12 : ((k % 3 === 1) ? 0.88 : 0.62);
+    spherePts.push({ x: Math.cos(th) * rad * sh, y: py * sh, z: Math.sin(th) * rad * sh });
+  }
+
+  function roundRectPath(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.lineTo(x + w - r, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + r);
+    c.lineTo(x + w, y + h - r);
+    c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    c.lineTo(x + r, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - r);
+    c.lineTo(x, y + r);
+    c.quadraticCurveTo(x, y, x + r, y);
+    c.closePath();
+  }
+
+  function drawCornerBrackets(c, x, y, w, h, len, color, lw) {
+    c.save();
+    c.strokeStyle = color;
+    c.lineWidth = lw || 3;
+    c.beginPath();
+    // TL
+    c.moveTo(x, y + len); c.lineTo(x, y); c.lineTo(x + len, y);
+    // TR
+    c.moveTo(x + w - len, y); c.lineTo(x + w, y); c.lineTo(x + w, y + len);
+    // BL
+    c.moveTo(x, y + h - len); c.lineTo(x, y + h); c.lineTo(x + len, y + h);
+    // BR
+    c.moveTo(x + w - len, y + h); c.lineTo(x + w, y + h); c.lineTo(x + w, y + h - len);
+    c.stroke();
+    c.restore();
+  }
+
+  function drawNeuralCore(c, cx, cy, radius, theme) {
+    // Volumetric bloom
+    var g = c.createRadialGradient(cx, cy, 12, cx, cy, radius * 1.45);
+    g.addColorStop(0, 'rgba(255, 248, 224, 0.92)');
+    g.addColorStop(0.24, theme.glowRgba + '0.68)');
+    g.addColorStop(0.58, theme.glowRgba + '0.18)');
+    g.addColorStop(1, 'rgba(4, 6, 11, 0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(cx, cy, radius * 1.45, 0, Math.PI * 2);
+    c.fill();
+
+    // Outer HUD rings
+    c.save();
+    c.strokeStyle = theme.glowRgba + '0.55)';
+    c.lineWidth = 2;
+    c.setLineDash([22, 10, 6, 10]);
+    c.beginPath();
+    c.arc(cx, cy, radius * 1.05, 0, Math.PI * 2);
+    c.stroke();
+
+    c.strokeStyle = theme.secRgba + '0.65)';
+    c.lineWidth = 2.5;
+    c.setLineDash([56, 20, 14, 20]);
+    c.beginPath();
+    c.arc(cx, cy, radius * 0.84, 0.4, Math.PI * 2 + 0.4);
+    c.stroke();
+    c.setLineDash([]);
+    c.restore();
+
+    // Projected 3D neural sphere
+    var proj = [];
+    var rotY = 0.52, rotX = 0.28;
+    var cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+    var cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+
+    for (var i = 0; i < spherePts.length; i++) {
+      var p = spherePts[i];
+      var x1 = p.x * cosY - p.z * sinY;
+      var z1 = p.x * sinY + p.z * cosY;
+      var y2 = p.y * cosX - z1 * sinX;
+      var z2 = p.y * sinX + z1 * cosX;
+      var s = 3.2 / (3.2 + z2 + 1.2);
+      proj.push({
+        x: cx + x1 * radius * 0.78 * s,
+        y: cy + y2 * radius * 0.78 * s,
+        a: Math.max(0.15, Math.min(1, (1.3 - z2) * 0.52)),
+        r: (1.8 + (i % 3) * 0.9) * s
+      });
+    }
+
+    c.lineWidth = 0.9;
+    for (var a = 0; a < proj.length; a += 2) {
+      for (var b = a + 1; b < Math.min(proj.length, a + 14); b++) {
+        var dx = proj[a].x - proj[b].x;
+        var dy = proj[a].y - proj[b].y;
+        var dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < radius * 0.34) {
+          c.strokeStyle = theme.glowRgba + (0.36 * (1 - dist / (radius * 0.34))).toFixed(3) + ')';
+          c.beginPath();
+          c.moveTo(proj[a].x, proj[a].y);
+          c.lineTo(proj[b].x, proj[b].y);
+          c.stroke();
+        }
+      }
+    }
+
+    for (var m = 0; m < proj.length; m++) {
+      c.fillStyle = theme.glowRgba + proj[m].a.toFixed(3) + ')';
+      c.beginPath();
+      c.arc(proj[m].x, proj[m].y, proj[m].r, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Center badge text inside core
+    c.fillStyle = '#070a12';
+    c.beginPath();
+    c.arc(cx, cy, 42, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = theme.bright;
+    c.lineWidth = 2.4;
+    c.stroke();
+
+    c.fillStyle = theme.bright;
+    c.font = '800 15px "SF Mono", Menlo, monospace';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('J.A.R.V.I.S', cx, cy - 5);
+    c.fillStyle = theme.secondary;
+    c.font = '700 10px "SF Mono", Menlo, monospace';
+    c.fillText('ROVER OS', cx, cy + 12);
+  }
+
+  function renderCover(showSafeZoneOverlay) {
+    var theme = THEMES[els.theme.value] || THEMES.amber;
+
+    // 1. Deep Obsidian Stark Backdrop (full 1600x900 bleed)
+    var bgGrad = ctx.createLinearGradient(0, 0, W, H);
+    bgGrad.addColorStop(0, '#04060c');
+    bgGrad.addColorStop(0.5, '#080e1a');
+    bgGrad.addColorStop(1, '#04060b');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle architectural grid across entire 16:9 canvas
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.028)';
+    ctx.lineWidth = 1;
+    for (var gx = 0; gx <= W; gx += 50) {
+      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+    }
+    for (var gy = 0; gy <= H; gy += 50) {
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+    }
+
+    // Ambient side bleed glows (looks great on desktop 16:9 AND safely ignored on 4:3 crop)
+    var leftGlow = ctx.createRadialGradient(260, 460, 20, 260, 460, 580);
+    leftGlow.addColorStop(0, theme.glowRgba + '0.16)');
+    leftGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = leftGlow;
+    ctx.fillRect(0, 0, W, H);
+
+    var rightGlow = ctx.createRadialGradient(1140, 430, 30, 1140, 430, 560);
+    rightGlow.addColorStop(0, theme.secRgba + '0.14)');
+    rightGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rightGlow;
+    ctx.fillRect(0, 0, W, H);
+
+    // Stardust
+    for (var s = 0; s < stars.length; s++) {
+      ctx.fillStyle = theme.glowRgba + stars[s].a + ')';
+      ctx.beginPath();
+      ctx.arc(stars[s].x, stars[s].y, stars[s].r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle decorative edge telemetry ticks outside safe zone (16:9 desktop richness)
+    ctx.save();
+    ctx.strokeStyle = theme.glowRgba + '0.24)';
+    ctx.lineWidth = 1.5;
+    for (var t = 140; t <= 760; t += 40) {
+      ctx.beginPath(); ctx.moveTo(36, t); ctx.lineTo(54, t); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(W - 54, t); ctx.lineTo(W - 36, t); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.font = '600 13px "SF Mono", Menlo, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('SYS // AX630C + RDK-X5', 44, 62);
+    ctx.textAlign = 'right';
+    ctx.fillText('QINGDAO // 36.067°N 120.382°E', W - 44, 62);
+    ctx.restore();
+
+    // ===================================================================
+    // 2. ALL KEY GRAPHICS & TEXT STRICTLY INSIDE CENTER 4:3 SAFE ZONE
+    //    Safe X Range: [240 .. 1360] (with 40px inner breathing margin)
+    // ===================================================================
+
+    // Right Visual Module inside safe zone: x = 905..1350, y = 175..690
+    var visualCx = 1130;
+    var visualCy = 435;
+
+    if (uploadedImg) {
+      var boxX = 895;
+      var boxY = 165;
+      var boxW = 460;
+      var boxH = 520;
+
+      // Ambient backlight behind photo card
+      var backG = ctx.createRadialGradient(visualCx, visualCy, 40, visualCx, visualCy, 330);
+      backG.addColorStop(0, theme.glowRgba + '0.32)');
+      backG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = backG;
+      ctx.fillRect(boxX - 90, boxY - 90, boxW + 180, boxH + 180);
+
+      // Clipped photo frame with Stark HUD integration
+      ctx.save();
+      roundRectPath(ctx, boxX, boxY, boxW, boxH, 24);
+      ctx.clip();
+
+      var sc = (parseInt(els.scale.value, 10) || 100) / 100;
+      var offY = parseInt(els.offsety.value, 10) || 0;
+      var imgRatio = uploadedImg.width / uploadedImg.height;
+      var boxRatio = boxW / boxH;
+      var drawW, drawH;
+      if (imgRatio > boxRatio) {
+        drawH = boxH * sc;
+        drawW = drawH * imgRatio;
+      } else {
+        drawW = boxW * sc;
+        drawH = drawW / imgRatio;
+      }
+      var dx = boxX + (boxW - drawW) / 2;
+      var dy = boxY + (boxH - drawH) / 2 + offY;
+      ctx.drawImage(uploadedImg, dx, dy, drawW, drawH);
+
+      // Subtle cinematic dark edge vignette & Stark color tint blend
+      var blendAlpha = (parseInt(els.blend.value, 10) || 30) / 100;
+      var tintG = ctx.createLinearGradient(boxX, boxY, boxX, boxY + boxH);
+      tintG.addColorStop(0, theme.glowRgba + (blendAlpha * 0.55).toFixed(2) + ')');
+      tintG.addColorStop(0.55, 'rgba(5, 8, 15, 0.08)');
+      tintG.addColorStop(1, 'rgba(4, 6, 11, 0.82)');
+      ctx.fillStyle = tintG;
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+
+      // Tactical targeting reticle overlay on photo
+      ctx.strokeStyle = theme.secRgba + '0.6)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath();
+      ctx.arc(boxX + boxW * 0.5, boxY + boxH * 0.44, 118, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Bottom HUD status strip inside photo card
+      ctx.fillStyle = theme.bright;
+      ctx.font = '700 14px "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('TARGET LOCK // 30 FPS BPU', boxX + 22, boxY + boxH - 28);
+      ctx.fillStyle = '#34d399';
+      ctx.textAlign = 'right';
+      ctx.fillText('4WD READY', boxX + boxW - 22, boxY + boxH - 28);
+      ctx.restore();
+
+      // Card border & Stark corner brackets
+      ctx.save();
+      roundRectPath(ctx, boxX, boxY, boxW, boxH, 24);
+      ctx.strokeStyle = theme.glowRgba + '0.68)';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      drawCornerBrackets(ctx, boxX - 10, boxY - 10, boxW + 20, boxH + 20, 32, theme.bright, 3.5);
+      ctx.restore();
+    } else {
+      // Pure Stark Volumetric Golden Neural Core + 4WD Telemetry Emblem
+      drawNeuralCore(ctx, visualCx, visualCy, 210, theme);
+
+      // Subtle floating HUD callout chips around core (strictly inside x <= 1365)
+      ctx.save();
+      ctx.font = '700 14px "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = theme.bright;
+      ctx.fillText('SLOW BRAIN · MiniCPM-o 5', visualCx, visualCy - 246);
+      ctx.fillStyle = theme.secondary;
+      ctx.fillText('FAST BRAIN · RDK X5 (10 TOPS)', visualCx, visualCy + 258);
+      ctx.restore();
+    }
+
+    // Left Typography Column inside safe zone: x = 245 .. 865
+    var textX = 245;
+
+    // Top Event Pill
+    var badgeTxt = (els.badge.value || '').trim() || 'HACKFLOWS·S1 青岛 · 48H 原创具身 AI';
+    ctx.save();
+    ctx.font = '700 18px "PingFang SC", "Noto Sans SC", sans-serif';
+    var badgeW = Math.min(600, ctx.measureText(badgeTxt).width + 46);
+    roundRectPath(ctx, textX, 148, badgeW, 44, 22);
+    ctx.fillStyle = theme.glowRgba + '0.16)';
+    ctx.fill();
+    ctx.strokeStyle = theme.glowRgba + '0.68)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.fillStyle = theme.primary;
+    ctx.beginPath();
+    ctx.arc(textX + 20, 170, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = theme.bright;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeTxt, textX + 35, 171);
+    ctx.restore();
+
+    // Main Headline Line 1 (Stark Metallic Gold Gradient)
+    var t1 = (els.title1.value || '').trim() || '小猫 MOSS· 具身悬赏战车';
+    ctx.save();
+    var titleGrad = ctx.createLinearGradient(textX, 240, textX + 600, 340);
+    titleGrad.addColorStop(0, '#ffffff');
+    titleGrad.addColorStop(0.55, theme.bright);
+    titleGrad.addColorStop(1, theme.primary);
+    ctx.fillStyle = titleGrad;
+    ctx.font = '900 58px "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.shadowColor = theme.glowRgba + '0.32)';
+    ctx.shadowBlur = 24;
+    ctx.fillText(t1, textX, 294, 620);
+    ctx.restore();
+
+    // Main Headline Line 2
+    var t2 = (els.title2.value || '').trim() || '当「小猫 MOSS」长出四只轮子';
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 46px "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(t2, textX, 372, 620);
+    ctx.restore();
+
+    // Accent divider line
+    ctx.save();
+    var divG = ctx.createLinearGradient(textX, 0, textX + 320, 0);
+    divG.addColorStop(0, theme.primary);
+    divG.addColorStop(0.65, theme.secondary);
+    divG.addColorStop(1, 'rgba(34, 211, 238, 0)');
+    ctx.fillStyle = divG;
+    ctx.fillRect(textX, 404, 340, 4);
+    ctx.restore();
+
+    // Subtitle
+    var subTxt = (els.sub.value || '').trim() || '一张照片 · 几厘钱悬赏 · 全双工语音满场锁定主办方';
+    ctx.save();
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '500 24px "PingFang SC", "Noto Sans SC", sans-serif';
+    ctx.textAlign = 'left';
+    // Simple 2-line wrap within 610px width
+    var maxSubW = 610;
+    if (ctx.measureText(subTxt).width <= maxSubW) {
+      ctx.fillText(subTxt, textX, 464);
+    } else {
+      var splitAt = Math.floor(subTxt.length * 0.54);
+      ctx.fillText(subTxt.slice(0, splitAt), textX, 458, maxSubW);
+      ctx.fillText(subTxt.slice(splitAt), textX, 496, maxSubW);
+    }
+    ctx.restore();
+
+    // Tech Stack Chips (inside safe zone)
+    var rawTags = (els.tags.value || '').split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);
+    var chipX = textX;
+    var chipY = 556;
+    ctx.save();
+    ctx.font = '700 17px "SF Mono", "PingFang SC", monospace';
+    for (var ti = 0; ti < rawTags.length; ti++) {
+      var txt = rawTags[ti];
+      var tw = ctx.measureText(txt).width + 32;
+      if (chipX + tw > 875) {
+        chipX = textX;
+        chipY += 54;
+      }
+      roundRectPath(ctx, chipX, chipY, tw, 42, 10);
+      ctx.fillStyle = 'rgba(13, 20, 35, 0.86)';
+      ctx.fill();
+      ctx.strokeStyle = (ti === 0) ? theme.glowRgba + '0.68)' : ((ti === 1) ? theme.secRgba + '0.62)' : 'rgba(52, 211, 153, 0.62)');
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.fillStyle = (ti === 0) ? theme.bright : ((ti === 1) ? '#7dd3fc' : '#6ee7b7');
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, chipX + 16, chipY + 22);
+      chipX += tw + 14;
+    }
+    ctx.restore();
+
+    // Bottom Creator Signature Bar inside safe zone
+    ctx.save();
+    roundRectPath(ctx, textX, 718, 1110, 62, 14);
+    ctx.fillStyle = 'rgba(10, 15, 28, 0.78)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = theme.bright;
+    ctx.font = '700 18px "SF Mono", "PingFang SC", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('JARVIS-ROVER OS', textX + 24, 749);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '500 16px "PingFang SC", sans-serif';
+    ctx.fillText('青岛高校 48H 原创 · Finn (骁清) × WeiJia777', textX + 225, 749);
+
+    ctx.fillStyle = theme.secondary;
+    ctx.font = '700 15px "SF Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('FULL-DUPLEX · 4WD ACTUATION · TOKENPAY', textX + 1086, 749);
+    ctx.restore();
+
+    // ===================================================================
+    // 3. OPTIONAL 4:3 MOBILE SAFE-ZONE GUIDE OVERLAY (NEVER EXPORTED!)
+    // ===================================================================
+    if (showSafeZoneOverlay) {
+      ctx.save();
+      // Left 12.5% crop zone (0..200) & Right 12.5% crop zone (1400..1600)
+      ctx.fillStyle = 'rgba(255, 77, 90, 0.18)';
+      ctx.fillRect(0, 0, SAFE_L, H);
+      ctx.fillRect(SAFE_R, 0, W - SAFE_R, H);
+
+      // Safe zone dashed vertical lines
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([14, 10]);
+      ctx.beginPath();
+      ctx.moveTo(SAFE_L, 0); ctx.lineTo(SAFE_L, H);
+      ctx.moveTo(SAFE_R, 0); ctx.lineTo(SAFE_R, H);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Labels
+      ctx.fillStyle = '#ff949c';
+      ctx.font = '700 18px "SF Mono", "PingFang SC", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('移动端裁切区', 100, 440);
+      ctx.fillText('12.5% (200px)', 100, 470);
+      ctx.fillText('移动端裁切区', 1500, 440);
+      ctx.fillText('12.5% (200px)', 1500, 470);
+
+      // Top center pill label
+      roundRectPath(ctx, 560, 18, 480, 38, 19);
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.18)';
+      ctx.fill();
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#a5f3fc';
+      ctx.font = '700 16px "SF Mono", "PingFang SC", monospace';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('✓ CENTER 4:3 安全区 (1200×900) · 导出时自动隐藏', 800, 38);
+      ctx.restore();
+    }
+  }
+
+  function redraw() {
+    els.valScale.textContent = els.scale.value + '%';
+    els.valOffsetY.textContent = els.offsety.value + 'px';
+    els.valBlend.textContent = els.blend.value + '%';
+    renderCover(els.safezone.checked);
+  }
+
+  // Wire controls
+  ['badge', 'title1', 'title2', 'sub', 'tags', 'theme', 'scale', 'offsety', 'blend'].forEach(function (k) {
+    els[k].addEventListener('input', redraw);
+    els[k].addEventListener('change', redraw);
+  });
+  els.safezone.addEventListener('change', redraw);
+
+  // File upload & drag-drop
+  var dropzone = document.getElementById('dropzone');
+  var fileInput = document.getElementById('file-photo');
+
+  function handleFile(file) {
+    if (!file || !file.type.startsWith('image/')) return;
+    var reader = new FileReader();
+    reader.onload = function (ev) {
+      var img = new Image();
+      img.onload = function () {
+        uploadedImg = img;
+        els.photoControls.style.display = 'flex';
+        els.statusMsg.textContent = '已加载实拍图: ' + file.name + ' (' + img.width + '×' + img.height + ')';
+        redraw();
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  dropzone.addEventListener('click', function () { fileInput.click(); });
+  fileInput.addEventListener('change', function (e) {
+    if (e.target.files && e.target.files[0]) handleFile(e.target.files[0]);
+  });
+
+  dropzone.addEventListener('dragover', function (e) {
+    e.preventDefault();
+    dropzone.classList.add('dragover');
+  });
+  dropzone.addEventListener('dragleave', function () {
+    dropzone.classList.remove('dragover');
+  });
+  dropzone.addEventListener('drop', function (e) {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+  });
+
+  document.getElementById('btn-clear-photo').addEventListener('click', function () {
+    uploadedImg = null;
+    fileInput.value = '';
+    els.photoControls.style.display = 'none';
+    els.statusMsg.textContent = '已切回纯全息体积神经核视觉';
+    redraw();
+  });
+
+  // One-click clean PNG export (always hides safe-zone overlay!)
+  document.getElementById('btn-export').addEventListener('click', function () {
+    renderCover(false);
+    var dataUrl = canvas.toDataURL('image/png');
+    var a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = 'jarvis-rover-gallery-cover-1600x900.png';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    // Restore preview state
+    renderCover(els.safezone.checked);
+    els.statusMsg.textContent = '✅ 已导出 1600×900 纯净高清 PNG（无参考线）！';
+  });
+
+  redraw();
+})();
+</script>
+</body>
+</html>

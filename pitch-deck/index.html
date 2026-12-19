@@ -1,0 +1,1256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小猫 MOSS· 具身空间操作系统 — 3D 空间路演</title>
+  <script src="./three.min.js"></script>
+  <script src="./assets/pp/CopyShader.js"></script>
+  <script src="./assets/pp/LuminosityHighPassShader.js"></script>
+  <script src="./assets/pp/EffectComposer.js"></script>
+  <script src="./assets/pp/RenderPass.js"></script>
+  <script src="./assets/pp/ShaderPass.js"></script>
+  <script src="./assets/pp/UnrealBloomPass.js"></script>
+  <style>
+    @font-face { font-family: 'Space Grotesk'; src: url('./assets/fonts/sg-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+    @font-face { font-family: 'Space Grotesk'; src: url('./assets/fonts/sg-500.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+    @font-face { font-family: 'Space Mono'; src: url('./assets/fonts/sm-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+    @font-face { font-family: 'Space Mono'; src: url('./assets/fonts/sm-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+    @font-face { font-family: 'DisplayCJK'; src: url('./assets/fonts/display-cjk.woff2') format('woff2'); font-weight: 900; font-display: swap; }
+
+    @property --lg { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+    @keyframes plOrbit { to { --lg: 360deg; } }
+
+    :root {
+      --ink: #03050a;
+      --fg: #f4f8fc;
+      --fg-2: #b9cad8;
+      --mut: #6b7f94;
+      --gold: #ffbe55;
+      --gold-2: #ffe8ba;
+      --gold-line: rgba(255, 190, 85, 0.34);
+      --cyan: #38e2ff;
+      --cyan-line: rgba(56, 226, 255, 0.34);
+      --crimson: #ff4d5e;
+      --emerald: #34d899;
+      --cjk: 'DisplayCJK', 'Space Grotesk', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+      --sans: 'Space Grotesk', 'PingFang SC', 'Hiragino Sans GB', -apple-system, sans-serif;
+      --mono: 'Space Mono', 'SF Mono', ui-monospace, Menlo, monospace;
+      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--ink); color: var(--fg);
+      font-family: var(--sans); -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    #stageCanvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; cursor: grab; }
+    #stageCanvas:active { cursor: grabbing; }
+
+    /* 星港级光学舷窗层：胶片微噪 + 仪器微扫描线 + 纵深暗角，使三维奇观与文字融于同一块光学玻璃 */
+    .grain {
+      position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0.32; mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.88' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.45'/%3E%3C/svg%3E");
+    }
+    .optic-glass {
+      position: fixed; inset: 0; z-index: 3; pointer-events: none;
+      background:
+        repeating-linear-gradient(to bottom, rgba(200, 224, 255, 0.018) 0 1px, transparent 1px 3px),
+        radial-gradient(118% 98% at 50% 46%, transparent 48%, rgba(2, 4, 10, 0.76) 100%);
+    }
+    /* 跃迁穿门径向柔光闪 */
+    .warp-flash {
+      position: fixed; inset: 0; z-index: 4; pointer-events: none; opacity: 0;
+      background: radial-gradient(90% 70% at 50% 48%, rgba(255, 236, 190, 0.42) 0%, rgba(56, 226, 255, 0.16) 45%, transparent 80%);
+      transition: opacity 0.48s var(--ease);
+    }
+    .warp-flash.pulse { opacity: 1; transition: opacity 0.06s linear; }
+
+    /* 顶部极细跃迁进度轨 + 空间深度标尺 */
+    .hud-top {
+      position: fixed; top: 22px; left: 32px; right: 32px; z-index: 25;
+      display: flex; align-items: center; justify-content: space-between;
+      pointer-events: none;
+    }
+    .hud-plate {
+      position: relative; pointer-events: auto;
+      display: inline-flex; align-items: center; gap: 12px;
+      padding: 8px 15px;
+      background: linear-gradient(120deg, rgba(8, 15, 26, 0.68), rgba(5, 9, 17, 0.34));
+      border: 1px solid rgba(255, 190, 85, 0.2);
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      font-family: var(--mono); font-size: 11px; letter-spacing: 0.18em; color: var(--fg-2);
+    }
+    .hud-plate::before, .hud-plate::after {
+      content: ""; position: absolute; width: 9px; height: 9px; border: 1.5px solid var(--gold); pointer-events: none;
+    }
+    .hud-plate::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+    .hud-plate::after { right: -1px; bottom: -1px; border-left: 0; border-top: 0; }
+    .sig-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 10px var(--gold); }
+    .hud-avatar {
+      width: 24px; height: 24px; border-radius: 50%; object-fit: cover;
+      border: 1.5px solid var(--gold); box-shadow: 0 0 10px rgba(255, 190, 85, 0.45);
+    }
+    .hero-mascot-seal {
+      position: relative; width: 88px; height: 88px; margin-bottom: 18px;
+      border-radius: 50%; padding: 3px;
+      background: conic-gradient(from var(--lg), rgba(255,190,85,0.25), #fff4d2 45%, #38e2ff 72%, rgba(255,190,85,0.25));
+      animation: plOrbit 7s linear infinite;
+      box-shadow: 0 0 34px rgba(255, 190, 85, 0.34);
+    }
+    .hero-mascot-seal img {
+      width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;
+      border: 2px solid #060a14;
+    }
+
+    /* 机甲斜扫展开动效（源自 Starport 核心语言） */
+    @keyframes deployIn {
+      0% { opacity: 0; clip-path: inset(0 100% 0 0); transform: translateX(-32px) skewX(-6deg); filter: brightness(2.4); }
+      52% { opacity: 1; clip-path: inset(0 0 0 0); transform: translateX(3px) skewX(1deg); filter: brightness(1.4); }
+      100% { opacity: 1; clip-path: inset(0 0 0 0); transform: none; filter: none; }
+    }
+    @keyframes heroShine {
+      from { background-position: 130% 0; }
+      to { background-position: -145% 0; }
+    }
+
+    /* 章节视差舞台（鼠标驱动 --ux / --uy 产生多层 3D 视差） */
+    .slides { position: fixed; inset: 0; z-index: 12; pointer-events: none; }
+    .slide {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column; justify-content: center;
+      padding: 84px 6.5vw 88px;
+      opacity: 0; visibility: hidden; pointer-events: none;
+      transform: translate3d(calc(var(--ux, 0px) * 0.42), calc(var(--uy, 0px) * 0.42), 0);
+      transition: opacity 0.42s var(--ease), visibility 0.42s;
+    }
+    .slide.active { opacity: 1; visibility: visible; pointer-events: auto; }
+    .slide.active .stagger { animation: deployIn 0.82s var(--ease) both; }
+    .slide.active .s1 { animation-delay: 0.08s; }
+    .slide.active .s2 { animation-delay: 0.22s; }
+    .slide.active .s3 { animation-delay: 0.36s; }
+    .slide.active .s4 { animation-delay: 0.50s; }
+    .slide.active .s5 { animation-delay: 0.64s; }
+
+    .layout-center { align-items: center; text-align: center; }
+    .layout-left { align-items: flex-start; text-align: left; max-width: 740px; }
+    .layout-right { margin-left: auto; align-items: flex-start; text-align: left; max-width: 720px; }
+
+    /* 遮罩背光层：保证左侧或右侧文案在璀璨 3D 奇观前依然锐利通透 */
+    .scrim-left::before {
+      content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background: linear-gradient(90deg, rgba(3, 5, 10, 0.92) 0%, rgba(3, 5, 10, 0.72) 45%, transparent 74%);
+    }
+    .scrim-right::before {
+      content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background: linear-gradient(270deg, rgba(3, 5, 10, 0.92) 0%, rgba(3, 5, 10, 0.74) 46%, transparent 75%);
+    }
+    .scrim-bottom::before {
+      content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background: radial-gradient(85% 65% at 50% 54%, rgba(3, 5, 10, 0.55), transparent 85%);
+    }
+
+    .eyebrow {
+      font-family: var(--mono); font-size: 11.5px; font-weight: 700;
+      letter-spacing: 0.32em; text-transform: uppercase; color: var(--gold);
+      display: inline-flex; align-items: center; gap: 12px; margin-bottom: 16px;
+    }
+    .eyebrow::before { content: ""; width: 26px; height: 1.5px; background: var(--gold); box-shadow: 0 0 8px var(--gold); }
+    .layout-center .eyebrow::after { content: ""; width: 26px; height: 1.5px; background: var(--gold); box-shadow: 0 0 8px var(--gold); }
+
+    /* 封面四角准星巨标框 */
+    .hero-frame { position: relative; padding: 24px 48px 18px; }
+    .brk { position: absolute; width: 22px; height: 22px; border: 1.5px solid rgba(255, 198, 110, 0.58); pointer-events: none; }
+    .brk.tl { top: 0; left: 0; border-right: 0; border-bottom: 0; }
+    .brk.tr { top: 0; right: 0; border-left: 0; border-bottom: 0; }
+    .brk.bl { bottom: 0; left: 0; border-right: 0; border-top: 0; }
+    .brk.br { bottom: 0; right: 0; border-left: 0; border-top: 0; }
+
+    .hero-h1 {
+      font-family: var(--sans); font-weight: 900;
+      font-size: clamp(3.4rem, 8.2vw, 7.6rem); line-height: 1.02; letter-spacing: 0.06em; padding-left: 0.06em;
+      white-space: nowrap;
+      background: linear-gradient(102deg, #e5a953 0%, #fff2da 26%, #ffffff 48%, #fff2da 68%, #e5a953 100%);
+      background-size: 260% 100%;
+      -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 4px 32px rgba(255, 190, 85, 0.28)) drop-shadow(0 12px 48px rgba(0, 0, 0, 0.7));
+      animation: heroShine 7.5s linear infinite;
+    }
+
+    .hero-tagline {
+      margin-top: 24px; font-size: clamp(18px, 2.2vw, 28px); font-weight: 500;
+      letter-spacing: 0.16em; color: #eef5fc;
+      text-shadow: 0 4px 24px rgba(0, 0, 0, 0.85);
+    }
+
+    .h2-huge {
+      font-family: var(--cjk); font-weight: 900;
+      font-size: clamp(2.05rem, 3.4vw, 3.25rem); line-height: 1.18; letter-spacing: 0.01em;
+      color: #ffffff;
+      text-shadow: 0 8px 36px rgba(0, 0, 0, 0.75);
+    }
+    @media (min-width: 961px) {
+      .h2-huge { white-space: nowrap; }
+    }
+    .h2-huge em {
+      font-style: normal;
+      background: linear-gradient(105deg, #fff0cf, #ffbe55);
+      -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .h2-huge .cy {
+      background: linear-gradient(105deg, #e4fbff, #38e2ff);
+      -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    }
+
+    .lead {
+      margin-top: 18px; font-size: clamp(15px, 1.35vw, 18.5px); line-height: 1.74;
+      color: var(--fg-2); max-width: 580px;
+    }
+
+    /* 精密角标仪器面板（告别圆润低幼 SaaS 框） */
+    .tac-grid-2 { margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: 100%; max-width: 600px; }
+    .tac-box {
+      position: relative; padding: 18px 20px;
+      background: linear-gradient(130deg, rgba(9, 17, 29, 0.82), rgba(5, 10, 18, 0.56));
+      border: 1px solid rgba(190, 232, 255, 0.14);
+      border-left: 2px solid rgba(255, 190, 85, 0.55);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    }
+    .tac-box.cyan { border-left-color: var(--cyan); }
+    .tac-box::after {
+      content: ""; position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px;
+      border-right: 1.5px solid var(--gold); border-bottom: 1.5px solid var(--gold); opacity: 0.7;
+    }
+    .tac-box.cyan::after { border-color: var(--cyan); }
+    .tac-k { font-family: var(--mono); font-size: 10px; letter-spacing: 0.2em; color: var(--gold); margin-bottom: 7px; }
+    .tac-box.cyan .tac-k { color: var(--cyan); }
+    .tac-t { font-size: 17px; font-weight: 700; color: #fff; margin-bottom: 6px; }
+    .tac-p { font-size: 13px; line-height: 1.62; color: var(--fg-2); }
+
+    /* 三大护城河纵列 */
+    .moat-list { margin-top: 24px; display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 590px; }
+    .moat-row {
+      position: relative; display: grid; grid-template-columns: 48px 1fr; gap: 14px; align-items: start;
+      padding: 16px 18px;
+      background: linear-gradient(110deg, rgba(9, 17, 29, 0.84), rgba(5, 10, 18, 0.52));
+      border: 1px solid rgba(255, 190, 85, 0.18); border-left: 2.5px solid var(--gold);
+      backdrop-filter: blur(10px); transition: transform 0.25s var(--ease), border-color 0.25s;
+    }
+    .moat-row:hover { transform: translateX(8px); border-color: var(--gold); }
+    .moat-idx { font-family: var(--mono); font-size: 20px; font-weight: 700; color: var(--gold); line-height: 1.1; }
+    .moat-h { font-size: 16.5px; font-weight: 700; color: #fff; margin-bottom: 4px; }
+    .moat-d { font-size: 13px; line-height: 1.6; color: var(--fg-2); }
+
+    /* 四层协议栈对照列表（右侧留给 3D 爆炸视图！） */
+    .stack-list { margin-top: 24px; display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 560px; }
+    .stack-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      padding: 13px 16px;
+      background: linear-gradient(100deg, rgba(8, 17, 30, 0.84), rgba(5, 11, 20, 0.52));
+      border: 1px solid rgba(56, 226, 255, 0.2); border-left: 2.5px solid var(--cyan);
+    }
+    .stack-bar.g { border-left-color: var(--gold); border-color: rgba(255, 190, 85, 0.22); }
+    .stack-bar.e { border-left-color: var(--emerald); border-color: rgba(52, 216, 153, 0.24); }
+    .sb-l b { display: block; font-size: 15px; color: #fff; }
+    .sb-l span { display: block; font-size: 12.5px; color: var(--fg-2); margin-top: 2px; }
+    .sb-r { font-family: var(--mono); font-size: 10.5px; color: var(--cyan); letter-spacing: 0.08em; text-align: right; white-space: nowrap; }
+    .stack-bar.g .sb-r { color: var(--gold); }
+    .stack-bar.e .sb-r { color: var(--emerald); }
+
+    /* 旋转流光传送门主按钮（源自 Starport 核心按钮工艺） */
+    .portal-btn {
+      position: relative; overflow: hidden; margin-top: 28px;
+      display: inline-flex; align-items: center; gap: 16px;
+      padding: 15px 30px; text-decoration: none;
+      background: linear-gradient(100deg, rgba(255, 190, 85, 0.18), rgba(9, 18, 28, 0.65));
+      border: 1px solid rgba(255, 190, 85, 0.52);
+      color: #ffffff; font-size: 15px; font-weight: 700; letter-spacing: 0.12em;
+      box-shadow: 0 0 32px rgba(255, 190, 85, 0.2);
+      transition: transform 0.28s var(--ease), box-shadow 0.28s var(--ease);
+    }
+    .portal-btn .pl {
+      position: absolute; inset: 0; padding: 1.5px; pointer-events: none;
+      background: conic-gradient(from var(--lg), transparent 0 56%, rgba(255, 190, 85, 0.5) 74%, #fff7e0 86%, rgba(56, 226, 255, 0.6) 95%, transparent 100%);
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor; mask-composite: exclude;
+      animation: plOrbit 3.8s linear infinite;
+    }
+    .portal-btn:hover { transform: translateX(6px); box-shadow: 0 0 44px rgba(255, 190, 85, 0.42); }
+
+    /* 底部精密空间跃迁控制栏 */
+    .hud-bottom {
+      position: fixed; left: 32px; right: 32px; bottom: 22px; z-index: 25;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      font-family: var(--mono); font-size: 11px; color: var(--mut);
+    }
+    .zone-track { display: flex; align-items: center; gap: 6px; }
+    .zone-tick {
+      appearance: none; width: 28px; height: 3px; border: none;
+      background: rgba(255, 255, 255, 0.16); cursor: pointer; transition: all 0.3s var(--ease);
+    }
+    .zone-tick.active { width: 52px; background: var(--gold); box-shadow: 0 0 12px var(--gold); }
+    .hud-ctrls { display: flex; align-items: center; gap: 14px; }
+    .hud-btn {
+      appearance: none; background: rgba(8, 15, 26, 0.6); border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--fg-2); font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.1em;
+      padding: 6px 11px; cursor: pointer; transition: 0.2s;
+    }
+    .hud-btn:hover { border-color: var(--gold); color: #fff; box-shadow: 0 0 16px rgba(255, 190, 85, 0.2); }
+
+    /* 隐藏式演讲者 3 分钟控时提词器（按 N 键开关） */
+    .notes-drawer {
+      position: fixed; left: 50%; bottom: 68px; transform: translateX(-50%) translateY(18px);
+      width: min(760px, calc(100vw - 48px)); z-index: 40;
+      padding: 16px 20px;
+      background: rgba(5, 9, 16, 0.94); border: 1px solid var(--gold-line); border-left: 3px solid var(--gold);
+      opacity: 0; pointer-events: none; transition: all 0.28s var(--ease);
+    }
+    .notes-drawer.open { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+    .notes-head { display: flex; align-items: center; justify-content: space-between; font-family: var(--mono); font-size: 11.5px; color: var(--gold); margin-bottom: 8px; }
+    .notes-text { font-size: 13.5px; line-height: 1.68; color: #e2ecf5; }
+
+    @media (max-width: 960px) {
+      .tac-grid-2 { grid-template-columns: 1fr; }
+      .layout-right { margin-left: 0; }
+      .slide { padding: 72px 22px 76px; overflow-y: auto; justify-content: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stageCanvas"></canvas>
+  <div class="grain"></div>
+  <div class="optic-glass"></div>
+  <div class="warp-flash" id="warpFlash"></div>
+
+  <!-- 顶部精密坐标铭牌 -->
+  <header class="hud-top">
+    <div class="hud-plate">
+      <img class="hud-avatar" src="./assets/img/cat-moss-avatar.jpg" alt="猫猫 MOSS" />
+      <span style="color:#fff;font-weight:700;white-space:nowrap;">小猫 MOSS</span>
+      <span style="opacity:.4;">//</span>
+      <span>EMBODIED SPATIAL OS</span>
+    </div>
+    <div class="hud-plate">
+      <span id="depthReadout" style="color:var(--gold);">Z-CORRIDOR 000m</span>
+      <span style="opacity:.35;">|</span>
+      <span id="zoneNameReadout">ZONE 01 · GENESIS</span>
+    </div>
+  </header>
+
+  <main class="slides">
+    <!-- ZONE 01 (Z = 0m) · 觉醒 -->
+    <section class="slide layout-center scrim-bottom active" data-idx="0">
+      <div class="hero-mascot-seal stagger s1">
+        <img src="./assets/img/cat-moss-avatar.jpg" alt="猫猫 MOSS IP" />
+      </div>
+      <div class="eyebrow stagger s1">EMBODIED SPATIAL PROTOCOL</div>
+      <div class="hero-frame stagger s2">
+        <i class="brk tl"></i><i class="brk tr"></i><i class="brk bl"></i><i class="brk br"></i>
+        <h1 class="hero-h1">小猫 MOSS</h1>
+      </div>
+      <p class="hero-tagline stagger s3">当通用人工智能，第一次走出玻璃屏幕 · 以「小猫」之名进入现实世界</p>
+    </section>
+
+    <!-- ZONE 02 (Z = -80m) · 时代断层（右侧：3D 碎裂玻璃囚笼奇观） -->
+    <section class="slide layout-left scrim-left" data-idx="1">
+      <div class="eyebrow stagger s1">01 // THE PRESENT INFLECTION</div>
+      <h2 class="h2-huge stagger s2">算力已经溢出，<br /><em>智能却仍被囚禁。</em></h2>
+      <p class="lead stagger s3">
+        2026 年，基础大模型已逼近 AGI 的认知极限；然而 99% 的智能体依然被锁死在六英寸玻璃屏幕之内——没有眼睛、没有空间坐标、没有进入现实世界的躯干。
+      </p>
+      <div class="tac-grid-2 stagger s4">
+        <div class="tac-box">
+          <div class="tac-k">GLASS CAGE · 旧范式</div>
+          <div class="tac-t">屏幕内的缸中之脑</div>
+          <div class="tac-p">依赖人类打字喂入上下文，算力止步于像素文本，无法对物理空间产生分毫真实触达。</div>
+        </div>
+        <div class="tac-box cyan">
+          <div class="tac-k">BREAKOUT · 历史拐点</div>
+          <div class="tac-t">第一代空间执行体</div>
+          <div class="tac-p">当下真正的蓝海，不是制造下一个聊天框，而是构建连接 AGI 意识与物理现实的空间操作系统。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ZONE 03 (Z = -160m) · 反向元宇宙（左侧 3D 天穹-地貌双向投射奇观，文案居右） -->
+    <section class="slide layout-right scrim-right" data-idx="2">
+      <div class="eyebrow stagger s1">02 // THE INVERSE METAVERSE</div>
+      <h2 class="h2-huge stagger s2">不是逃进虚拟世界，<br />而是让元宇宙<em>反向降临。</em></h2>
+      <p class="lead stagger s3">
+        上一代元宇宙失败的根源，是试图让人戴上沉重头显逃离真实生活。小猫 MOSS定义了「反向元宇宙」：将三维数字孪生空间、空间语义坐标与云端 AGI 意识，反向投射并具身到你身边的物理终端。
+      </p>
+      <div class="tac-grid-2 stagger s4">
+        <div class="tac-box cyan">
+          <div class="tac-k">UPPER DOME · 数字孪生界</div>
+          <div class="tac-t">三维意识实时成像</div>
+          <div class="tac-p">物理终端的电压、轮速、方位与视觉锁定状态毫秒级映射为可交互的三维全息空间。</div>
+        </div>
+        <div class="tac-box">
+          <div class="tac-k">PHYSICAL TERRAIN · 现实界</div>
+          <div class="tac-t">物理空间自主触达</div>
+          <div class="tac-p">在三维界面指派目标，现实地板上的四驱机体即刻巡航、锁人、刹停并开口对话。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ZONE 04 (Z = -240m) · 不可替代性（右侧三座高耸旋转水晶方尖碑，文案居左） -->
+    <section class="slide layout-left scrim-left" data-idx="3">
+      <div class="eyebrow stagger s1">03 // IRREPLACEABLE MOAT</div>
+      <h2 class="h2-huge stagger s2">三大结构壁垒，<br />铸就<em>不可替代性。</em></h2>
+      <div class="moat-list">
+        <div class="moat-row stagger s2">
+          <div class="moat-idx">01</div>
+          <div>
+            <div class="moat-h">快慢双脑异构协同 · 破除延迟死结</div>
+            <div class="moat-d">端侧全双工慢脑负责自然看听说与随时打断；本地 10 TOPS 快脑与底层四驱主控负责 30FPS 毫秒级闭环与 1.5s 防撞看门狗，根治云端控车延迟撞墙。</div>
+          </div>
+        </div>
+        <div class="moat-row stagger s3">
+          <div class="moat-idx">02</div>
+          <div>
+            <div class="moat-h">跨空间 WebGL 操作系统 · 所见即所控</div>
+            <div class="moat-d">超越封闭玩具遥控 App，构建零安装跨空间三维协议——打开浏览器即可在任意物理距离外实时观测遥测并远程调度实机。</div>
+          </div>
+        </div>
+        <div class="moat-row stagger s4">
+          <div class="moat-idx">03</div>
+          <div>
+            <div class="moat-h">原生微支付经济层 · 生而具备变现基因</div>
+            <div class="moat-d">底层原生耦合 TokenPay 按次微支付网络，将每一次物理空间任务精准锚定到按厘自动结算与归因，从第一天就跑通商业正循环。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ZONE 05 (Z = -320m) · 四层异构协议（右侧：3D 悬浮四层电路垂直光子流爆炸图） -->
+    <section class="slide layout-left scrim-left" data-idx="4">
+      <div class="eyebrow stagger s1">04 // EXPLODED PROTOCOL STACK</div>
+      <h2 class="h2-huge stagger s2">四层异构协议，<br /><span class="cy">毫秒级虚实同频。</span></h2>
+      <div class="stack-list">
+        <div class="stack-bar g stagger s2">
+          <div class="sb-l"><b>L1 · 三维空间神经中枢</b><span>60FPS 体积光数字孪生、目标照片下发与 WASD 舞台接管</span></div>
+          <div class="sb-r">WebGL · UnrealBloom</div>
+        </div>
+        <div class="stack-bar g stagger s3">
+          <div class="sb-l"><b>L2 · 端侧全双工感官慢脑</b><span>实时看听说与打断、20 字极简人格、SQLite 记忆与 HTTP 钩子</span></div>
+          <div class="sb-r">松果 CAM · MiniCPM-o 5</div>
+        </div>
+        <div class="stack-bar stagger s4">
+          <div class="sb-l"><b>L3 · 本地视觉与四驱快脑</b><span>30FPS 视觉锁人、C30D 双串口协议、12V 编码器回传与制动保护</span></div>
+          <div class="sb-r">RDK X5 · WHEELTEC C30D</div>
+        </div>
+        <div class="stack-bar e stagger s5">
+          <div class="sb-l"><b>L4 · 商业微支付结算层</b><span>免密 OAuth、唯一 APP URL 归因、余额自愈重试与谷时五折优化</span></div>
+          <div class="sb-r">TokenPay sdk.js · 50% OFF</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ZONE 06 (Z = -400m) · 商业孵化飞轮（左侧 3D 螺旋星环飞轮，文案居右） -->
+    <section class="slide layout-right scrim-right" data-idx="5">
+      <div class="eyebrow stagger s1">05 // INCUBATION &amp; MONETIZATION</div>
+      <h2 class="h2-huge stagger s2">从赛场到市场，<br /><em>三级商业孵化飞轮。</em></h2>
+      <div class="moat-list">
+        <div class="moat-row stagger s2">
+          <div class="moat-idx">I</div>
+          <div>
+            <div class="moat-h">0–3 月 · 商业空间具身交互终端（即刻现金流）</div>
+            <div class="moat-d">切入科技展会、潮流酒吧、品牌快闪店，提供「上传照片自主寻人迎宾 + 桌边精准交付」服务，按场次租赁叠加 TokenPay 按次交互分润。</div>
+          </div>
+        </div>
+        <div class="moat-row stagger s3">
+          <div class="moat-idx">II</div>
+          <div>
+            <div class="moat-h">3–12 月 · 标准化极客与创作者具身套件</div>
+            <div class="moat-d">推出即插即用的「小猫 MOSS双脑桥接模组 + 开源三维空间 OS」，通过模块化硬件溢价与持续算力生态抽佣规模化变现。</div>
+          </div>
+        </div>
+        <div class="moat-row stagger s4">
+          <div class="moat-idx">III</div>
+          <div>
+            <div class="moat-h">终局 · 物理世界的通用具身操作系统</div>
+            <div class="moat-d">以统一的三维空间交互与微支付协议连接轮式、桌面、穿戴等万千异构终端，成为 AGI 接入现实世界的底层底座。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ZONE 07 (Z = -480m) · 实机降临（右侧贴地仰拍 3D 线框四驱战车+激光锥锁人奇观） -->
+    <section class="slide layout-left scrim-left" data-idx="6">
+      <div class="eyebrow stagger s1">06 // LIVE EMBODIED SHOWCASE</div>
+      <h2 class="h2-huge stagger s2">此刻，在现场见证<br /><em>实体小猫 MOSS出击。</em></h2>
+      <p class="lead stagger s3">
+        载入现场目标照片 → TokenPay 微支付签发空间追踪协议 → 全双工语音唤醒战车 → 四驱实机 360° 巡航锁定并稳稳刹停于目标身前。
+      </p>
+      <a class="portal-btn stagger s4" href="/" target="_blank" rel="noopener">
+        <span class="pl"></span>
+        <span>启动小猫 MOSS 三维空间控制台</span>
+        <span style="color:var(--gold);">↗</span>
+      </a>
+    </section>
+
+    <!-- ZONE 08 (Z = -560m) · 终章巨型星门 -->
+    <section class="slide layout-center scrim-bottom" data-idx="7">
+      <div class="eyebrow stagger s1">EPILOGUE // BEYOND THE GLASS</div>
+      <div class="hero-frame stagger s2">
+        <i class="brk tl"></i><i class="brk tr"></i><i class="brk bl"></i><i class="brk br"></i>
+        <h2 class="h2-huge" style="font-size:clamp(2.4rem,5.2vw,4.8rem);">屏幕的边界，<br /><em>不该是智能的边界。</em></h2>
+      </div>
+      <p class="hero-tagline stagger s3" style="font-size:15px;letter-spacing:0.32em;color:var(--fg-2);margin-top:26px;">
+        小猫 MOSS· 具身空间操作系统
+      </p>
+    </section>
+  </main>
+
+  <!-- 隐藏式演讲者 3 分钟控时提词器 -->
+  <aside class="notes-drawer" id="notesDrawer">
+    <div class="notes-head">
+      <span id="notesTitle">SPEAKER CUE · 01 / 08</span>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span id="timerDisplay" style="color:#fff;font-size:14px;">03:00</span>
+        <button class="hud-btn" id="btnTimerToggle">计时</button>
+        <button class="hud-btn" id="btnTimerReset">重置</button>
+      </div>
+    </div>
+    <div class="notes-text" id="notesBody"></div>
+  </aside>
+
+  <!-- 底部跃迁仪表控制栏 -->
+  <footer class="hud-bottom">
+    <div id="slideCounter">CHAPTER 01 / 08</div>
+    <div class="zone-track" id="zoneTrack"></div>
+    <div class="hud-ctrls">
+      <button class="hud-btn" id="btnPrev">← PREV</button>
+      <button class="hud-btn" id="btnNext">WARP NEXT →</button>
+      <button class="hud-btn" id="btnNotes">N 提词</button>
+      <button class="hud-btn" id="btnFs">F 全屏</button>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+      function lerp(a, b, k) { return a + (b - a) * k; }
+
+      function makeSparkTexture() {
+        const c = document.createElement('canvas');
+        c.width = c.height = 64;
+        const x = c.getContext('2d');
+        const g = x.createRadialGradient(32, 32, 0, 32, 32, 30);
+        g.addColorStop(0.0, 'rgba(255,255,255,1)');
+        g.addColorStop(0.2, 'rgba(255,240,198,0.94)');
+        g.addColorStop(0.5, 'rgba(255,186,78,0.32)');
+        g.addColorStop(1.0, 'rgba(255,140,24,0)');
+        x.fillStyle = g;
+        x.fillRect(0, 0, 64, 64);
+        return new THREE.CanvasTexture(c);
+      }
+
+      // =========================================================================
+      // 1. 初始化 560 米纵深三维宇宙 + UnrealBloomPass 电影级光学辉光管线
+      // =========================================================================
+      const canvas = document.getElementById('stageCanvas');
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      renderer.setClearColor(0x03050a, 1);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x03050a, 0.014);
+
+      const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 420);
+      camera.position.set(0, -0.5, 15.5);
+
+      let composer = null;
+      let bloomPass = null;
+      if (THREE.EffectComposer && THREE.RenderPass && THREE.UnrealBloomPass) {
+        composer = new THREE.EffectComposer(renderer);
+        composer.addPass(new THREE.RenderPass(scene, camera));
+        bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.72, 0.52, 0.20);
+        composer.addPass(bloomPass);
+      }
+
+      scene.add(new THREE.AmbientLight(0xfff2dc, 0.68));
+      const keyDir = new THREE.DirectionalLight(0xffe7bf, 1.15);
+      keyDir.position.set(10, 16, 12);
+      scene.add(keyDir);
+      const followLight = new THREE.PointLight(0xffbe55, 2.6, 55, 1.3);
+      scene.add(followLight);
+
+      const sparkTex = makeSparkTexture();
+
+      // 贯穿 0m → -600m 的纵深透视星际走廊与地平线导轨（强透视消失点！）
+      const runwayGroup = new THREE.Group();
+      scene.add(runwayGroup);
+      const railPts = [];
+      for (let x = -18; x <= 18; x += 3) {
+        railPts.push(x, -4.4, 30, x, -4.4, -610);
+      }
+      for (let z = 30; z >= -610; z -= 8) {
+        railPts.push(-22, -4.4, z, 22, -4.4, z);
+      }
+      const railGeo = new THREE.BufferGeometry();
+      railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railPts, 3));
+      runwayGroup.add(new THREE.LineSegments(railGeo, new THREE.LineBasicMaterial({
+        color: 0x3b5878, transparent: true, opacity: 0.20, blending: THREE.AdditiveBlending,
+      })));
+
+      // 中轴双道黄金跃迁引导光轨
+      const centerRailGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([
+        -1.9, -4.38, 30, -1.9, -4.38, -610,
+         1.9, -4.38, 30,  1.9, -4.38, -610,
+      ], 3));
+      runwayGroup.add(new THREE.LineSegments(centerRailGeo, new THREE.LineBasicMaterial({
+        color: 0xffbe55, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending,
+      })));
+
+      // 520 根超空间跃迁光束（跃迁加速时自动拉长成流光隧道！）
+      const WARP_COUNT = 520;
+      const warpSeeds = [];
+      const warpPos = new Float32Array(WARP_COUNT * 6);
+      for (let i = 0; i < WARP_COUNT; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 3.2 + Math.random() * 24;
+        warpSeeds.push({
+          x: Math.cos(ang) * rad,
+          y: Math.sin(ang) * rad * 0.68,
+          z: 25 - Math.random() * 630,
+        });
+      }
+      const warpGeo = new THREE.BufferGeometry();
+      warpGeo.setAttribute('position', new THREE.BufferAttribute(warpPos, 3));
+      const warpMat = new THREE.LineBasicMaterial({
+        color: 0xffe2a8, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending,
+      });
+      scene.add(new THREE.LineSegments(warpGeo, warpMat));
+
+      // =========================================================================
+      // 2. 八大章节专属大型三维建筑奇观（沿 Z 轴每 80 米一座真三维地标！）
+      // =========================================================================
+      const animators = [];
+
+      // 辅助：构建高精度发光神经核
+      function buildNeuralSphere(radiusScale, mainHex, subHex) {
+        const g = new THREE.Group();
+        const heart = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(0.62 * radiusScale, 2),
+          new THREE.MeshBasicMaterial({ color: 0xfff3d1, transparent: true, opacity: 0.95 })
+        );
+        const cryGeo = new THREE.IcosahedronGeometry(1.28 * radiusScale, 1);
+        const cry = new THREE.Mesh(cryGeo, new THREE.MeshPhysicalMaterial({
+          color: mainHex, emissive: mainHex, emissiveIntensity: 0.45, roughness: 0.15, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false,
+        }));
+        const cryEdge = new THREE.LineSegments(new THREE.EdgesGeometry(cryGeo, 8), new THREE.LineBasicMaterial({
+          color: 0xffe8b0, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending,
+        }));
+        g.add(heart, cry, cryEdge);
+
+        const pts = [];
+        const ga = Math.PI * (3 - Math.sqrt(5));
+        [1.6, 2.6, 3.6].forEach((r, si) => {
+          const cnt = [20, 42, 60][si];
+          for (let i = 0; i < cnt; i++) {
+            const ny = 1 - (i / (cnt - 1)) * 2;
+            const rr = Math.sqrt(Math.max(0, 1 - ny * ny));
+            const th = ga * (i + si * 11);
+            pts.push(new THREE.Vector3(Math.cos(th) * rr * r * radiusScale, ny * r * radiusScale, Math.sin(th) * rr * r * radiusScale));
+          }
+        });
+        const lPos = [];
+        for (let i = 0; i < pts.length; i++) {
+          let c = 0;
+          for (let j = i + 1; j < pts.length && c < 2; j++) {
+            if (pts[i].distanceTo(pts[j]) < 2.0 * radiusScale) {
+              lPos.push(pts[i].x, pts[i].y, pts[i].z, pts[j].x, pts[j].y, pts[j].z);
+              c++;
+            }
+          }
+        }
+        const lg = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lPos, 3));
+        g.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: mainHex, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false })));
+
+        const pArr = new Float32Array(pts.length * 3);
+        pts.forEach((p, i) => { pArr[i * 3] = p.x; pArr[i * 3 + 1] = p.y; pArr[i * 3 + 2] = p.z; });
+        const pg = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pArr, 3));
+        g.add(new THREE.Points(pg, new THREE.PointsMaterial({ map: sparkTex, color: 0xfff0c4, size: 0.34 * radiusScale, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false })));
+
+        const rings = [];
+        [4.2, 4.8, 5.4].forEach((r, ri) => {
+          const m = new THREE.Mesh(
+            new THREE.TorusGeometry(r * radiusScale, 0.022, 8, 72, Math.PI * 1.45),
+            new THREE.MeshBasicMaterial({ color: ri % 2 === 0 ? mainHex : subHex, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
+          );
+          m.rotation.set(ri * 0.9 + 0.5, ri * 0.6, 0);
+          g.add(m);
+          rings.push(m);
+        });
+        g.userData = { cry, cryEdge, rings };
+        return g;
+      }
+
+      // --- ZONE 01 (Z = 0): 创世体积光小猫 MOSS核心 + 13米巨型三环星门 ---
+      const z1 = new THREE.Group();
+      z1.position.set(0, 0.3, 0);
+      scene.add(z1);
+      const z1Core = buildNeuralSphere(1.0, 0xffbe55, 0x38e2ff);
+      z1.add(z1Core);
+      const gate1 = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.035, 10, 96), new THREE.MeshBasicMaterial({ color: 0xffbe55, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending }));
+      gate1.position.z = -3.5;
+      z1.add(gate1);
+      animators.push((t, dt) => {
+        z1Core.rotation.y = t * 0.18;
+        z1Core.userData.rings.forEach((r, i) => { r.rotation.z += dt * (i % 2 ? -0.28 : 0.34); });
+        gate1.rotation.z = t * 0.08;
+      });
+
+      // --- ZONE 02 (Z = -80): 碎裂玻璃屏幕囚笼 → 破壁飞散晶块 ---
+      const z2 = new THREE.Group();
+      z2.position.set(4.6, 0.2, -80);
+      scene.add(z2);
+      const cageBox = new THREE.BoxGeometry(4.2, 6.4, 2.6);
+      const cageEdges = new THREE.LineSegments(new THREE.EdgesGeometry(cageBox), new THREE.LineBasicMaterial({ color: 0x38e2ff, transparent: true, opacity: 0.65, blending: THREE.AdditiveBlending }));
+      z2.add(cageEdges);
+      const trappedCore = buildNeuralSphere(0.55, 0xffbe55, 0xff4d5e);
+      z2.add(trappedCore);
+      const shards = [];
+      const shardGeo = new THREE.TetrahedronGeometry(0.42, 0);
+      const shardMat = new THREE.MeshPhysicalMaterial({ color: 0xffbe55, emissive: 0xff8c1a, emissiveIntensity: 0.45, transparent: true, opacity: 0.68, flatShading: true });
+      for (let i = 0; i < 28; i++) {
+        const sh = new THREE.Mesh(shardGeo, shardMat);
+        const a = (i / 28) * Math.PI * 2;
+        const dist = 2.4 + (i % 5) * 1.05;
+        sh.userData = { bx: Math.cos(a) * dist + 1.2, by: Math.sin(a * 1.7) * 2.6, bz: Math.sin(a) * dist, ph: i * 0.6 };
+        z2.add(sh);
+        shards.push(sh);
+      }
+      animators.push((t, dt) => {
+        cageEdges.rotation.y = Math.sin(t * 0.5) * 0.22;
+        trappedCore.rotation.y += dt * 0.4;
+        shards.forEach((s) => {
+          const d = s.userData;
+          const pulse = 1 + Math.sin(t * 1.8 + d.ph) * 0.16;
+          s.position.set(d.bx * pulse, d.by + Math.cos(t * 1.4 + d.ph) * 0.25, d.bz * pulse);
+          s.rotation.x += dt * 0.8; s.rotation.y += dt * 0.6;
+        });
+      });
+
+      // --- ZONE 03 (Z = -160): 反向元宇宙 — 天穹全息半球向三维山川地形投射金色光柱 ---
+      const z3 = new THREE.Group();
+      z3.position.set(-5.8, 0.1, -160);
+      scene.add(z3);
+      const skyDomeGeo = new THREE.SphereGeometry(5.6, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
+      const skyDome = new THREE.LineSegments(new THREE.WireframeGeometry(skyDomeGeo), new THREE.LineBasicMaterial({ color: 0x38e2ff, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending }));
+      skyDome.position.y = 1.2;
+      z3.add(skyDome);
+
+      const terrainGeo = new THREE.PlaneGeometry(14, 14, 26, 26);
+      terrainGeo.rotateX(-Math.PI / 2);
+      const tPos = terrainGeo.attributes.position;
+      for (let i = 0; i < tPos.count; i++) {
+        const vx = tPos.getX(i), vz = tPos.getZ(i);
+        const h = Math.sin(vx * 0.55) * Math.cos(vz * 0.55) * 1.15 + Math.cos(Math.hypot(vx, vz) * 0.7) * 0.55;
+        tPos.setY(i, h);
+      }
+      terrainGeo.computeVertexNormals();
+      const terrainWire = new THREE.LineSegments(new THREE.WireframeGeometry(terrainGeo), new THREE.LineBasicMaterial({ color: 0xffbe55, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending }));
+      terrainWire.position.y = -3.0;
+      z3.add(terrainWire);
+
+      const beamPts = [];
+      for (let i = 0; i < 14; i++) {
+        const a = (i / 14) * Math.PI * 2;
+        const r = 1.4 + (i % 3) * 1.3;
+        beamPts.push(Math.cos(a) * r, 4.5, Math.sin(a) * r, Math.cos(a) * r, -2.8, Math.sin(a) * r);
+      }
+      const beamLines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(beamPts, 3)), new THREE.LineBasicMaterial({ color: 0xffe29a, transparent: true, opacity: 0.48, blending: THREE.AdditiveBlending }));
+      z3.add(beamLines);
+      animators.push((t) => {
+        skyDome.rotation.y = t * 0.14;
+        terrainWire.rotation.y = -t * 0.06;
+        beamLines.rotation.y = t * 0.14;
+      });
+
+      // --- ZONE 04 (Z = -240): 三大护城河 — 三座高耸旋转水晶方尖碑阵列 ---
+      const z4 = new THREE.Group();
+      z4.position.set(4.8, -0.6, -240);
+      scene.add(z4);
+      const obelisks = [];
+      [
+        { x: -2.4, z: 1.8, h: 5.8, col: 0xffbe55 },
+        { x:  0.4, z: -1.4, h: 7.4, col: 0xffe29e },
+        { x:  3.0, z: 1.2, h: 6.3, col: 0x38e2ff },
+      ].forEach((spec, idx) => {
+        const ob = new THREE.Group();
+        ob.position.set(spec.x, 0, spec.z);
+        const cylGeo = new THREE.CylinderGeometry(0.18, 0.95, spec.h, 6, 1);
+        ob.add(new THREE.Mesh(cylGeo, new THREE.MeshPhysicalMaterial({ color: spec.col, emissive: spec.col, emissiveIntensity: 0.3, transparent: true, opacity: 0.22, flatShading: true })));
+        ob.add(new THREE.LineSegments(new THREE.EdgesGeometry(cylGeo), new THREE.LineBasicMaterial({ color: spec.col, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending })));
+        const haloRing = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.025, 8, 48), new THREE.MeshBasicMaterial({ color: spec.col, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending }));
+        haloRing.rotation.x = Math.PI / 2;
+        haloRing.position.y = -spec.h * 0.32;
+        ob.add(haloRing);
+        z4.add(ob);
+        obelisks.push({ ob, haloRing, h: spec.h, ph: idx * 1.4 });
+      });
+      animators.push((t, dt) => {
+        obelisks.forEach((o) => {
+          o.ob.rotation.y += dt * 0.35;
+          o.haloRing.position.y = Math.sin(t * 1.6 + o.ph) * (o.h * 0.36);
+        });
+      });
+
+      // --- ZONE 05 (Z = -320): 四层异构协议栈 — 3D 悬浮爆炸芯片板 + 垂直高速穿梭光子 ---
+      const z5 = new THREE.Group();
+      z5.position.set(4.8, 0.2, -320);
+      z5.rotation.set(0.18, -0.45, 0);
+      scene.add(z5);
+      const slabColors = [0xffbe55, 0xff9f38, 0x38e2ff, 0x34d899];
+      const slabs = [];
+      [2.85, 0.95, -0.95, -2.85].forEach((yy, i) => {
+        const sg = new THREE.Group();
+        sg.position.y = yy;
+        const box = new THREE.BoxGeometry(5.6, 0.16, 4.2);
+        sg.add(new THREE.Mesh(box, new THREE.MeshPhysicalMaterial({ color: slabColors[i], emissive: slabColors[i], emissiveIntensity: 0.28, transparent: true, opacity: 0.2, depthWrite: false })));
+        sg.add(new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: slabColors[i], transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending })));
+        const innerRing = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.5, 32), new THREE.MeshBasicMaterial({ color: slabColors[i], transparent: true, opacity: 0.4, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+        innerRing.rotation.x = -Math.PI / 2;
+        innerRing.position.y = 0.1;
+        sg.add(innerRing);
+        z5.add(sg);
+        slabs.push(sg);
+      });
+      const vPhotons = new Float32Array(72 * 3);
+      const vSeeds = Array.from({ length: 72 }, () => ({ x: (Math.random() - 0.5) * 4.6, z: (Math.random() - 0.5) * 3.4, y: (Math.random() - 0.5) * 6, spd: (Math.random() > 0.5 ? 1 : -1) * (2.5 + Math.random() * 3.5) }));
+      const vGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(vPhotons, 3));
+      z5.add(new THREE.Points(vGeo, new THREE.PointsMaterial({ map: sparkTex, color: 0xffffff, size: 0.36, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false })));
+      animators.push((t, dt) => {
+        z5.rotation.y = -0.45 + Math.sin(t * 0.5) * 0.14;
+        const arr = vGeo.attributes.position.array;
+        vSeeds.forEach((s, i) => {
+          s.y += dt * s.spd;
+          if (s.y > 3.1) s.y = -3.1;
+          if (s.y < -3.1) s.y = 3.1;
+          arr[i * 3] = s.x; arr[i * 3 + 1] = s.y; arr[i * 3 + 2] = s.z;
+        });
+        vGeo.attributes.position.needsUpdate = true;
+      });
+
+      // --- ZONE 06 (Z = -400): 商业孵化飞轮 — 三级扩张倾斜星环漩涡 ---
+      const z6 = new THREE.Group();
+      z6.position.set(-4.8, 0.3, -400);
+      scene.add(z6);
+      const flywheels = [];
+      [
+        { r: 2.0, y: -1.6, col: 0xffbe55, spd: 0.9 },
+        { r: 3.6, y:  0.2, col: 0xffe09e, spd: -0.6 },
+        { r: 5.4, y:  2.1, col: 0x38e2ff, spd: 0.38 },
+      ].forEach((fw) => {
+        const fg = new THREE.Group();
+        fg.position.y = fw.y;
+        fg.rotation.set(1.12, 0.25, 0);
+        fg.add(new THREE.Mesh(new THREE.TorusGeometry(fw.r, 0.032, 10, 80), new THREE.MeshBasicMaterial({ color: fw.col, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending })));
+        for (let k = 0; k < 4; k++) {
+          const sat = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+          const a = (k / 4) * Math.PI * 2;
+          sat.position.set(Math.cos(a) * fw.r, Math.sin(a) * fw.r, 0);
+          fg.add(sat);
+        }
+        z6.add(fg);
+        flywheels.push({ fg, spd: fw.spd });
+      });
+      animators.push((t, dt) => {
+        flywheels.forEach((f) => { f.fg.rotation.z += dt * f.spd; });
+      });
+
+      // --- ZONE 07 (Z = -480): 贴地仰拍 3D 雕塑「猫猫 MOSS × 暗夜金四驱战车」+ 冰青激光锥锁金色星核 ---
+      const z7 = new THREE.Group();
+      z7.position.set(2.9, -3.1, -480);
+      z7.rotation.y = -0.84;
+      scene.add(z7);
+
+      const roverModel = new THREE.Group();
+      roverModel.scale.setScalar(1.88);
+      z7.add(roverModel);
+
+      const mBody = new THREE.MeshStandardMaterial({ color: 0x1a253d, metalness: 0.56, roughness: 0.34 });
+      const mDark = new THREE.MeshStandardMaterial({ color: 0x111622, metalness: 0.35, roughness: 0.72 });
+      const mGold = new THREE.MeshStandardMaterial({ color: 0xeab962, metalness: 0.84, roughness: 0.22, emissive: 0x4a2f08, emissiveIntensity: 0.24 });
+      const mTire = new THREE.MeshStandardMaterial({ color: 0x0e121b, metalness: 0.14, roughness: 0.86 });
+      const mFur = new THREE.MeshStandardMaterial({ color: 0xf5e2cc, metalness: 0.04, roughness: 0.82 });
+      const mGinger = new THREE.MeshStandardMaterial({ color: 0xd99b63, metalness: 0.04, roughness: 0.84 });
+      const mPink = new THREE.MeshStandardMaterial({ color: 0xf7a2b2, roughness: 0.65 });
+      const mEye = new THREE.MeshStandardMaterial({ color: 0x0c090b, metalness: 0.25, roughness: 0.05 });
+      const mHelmet = new THREE.MeshStandardMaterial({ color: 0x332b2a, metalness: 0.62, roughness: 0.24 });
+      const mAmber = new THREE.MeshStandardMaterial({ color: 0xffca5a, emissive: 0xe68a14, emissiveIntensity: 0.65, roughness: 0.18 });
+      const mLamp = new THREE.MeshBasicMaterial({ color: 0xfff3c8 });
+      const mLens = new THREE.MeshBasicMaterial({ color: 0xff4d5e });
+      const mHalo = new THREE.MeshBasicMaterial({ color: 0xffe49e });
+
+      // 暗夜蓝 × 香槟金四驱战车
+      const rChas = new THREE.BoxGeometry(1.42, 0.24, 0.92);
+      roverModel.add(new THREE.Mesh(rChas, mBody));
+      roverModel.add(new THREE.LineSegments(new THREE.EdgesGeometry(rChas), new THREE.LineBasicMaterial({ color: 0xffbe55, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending })));
+      const rHood = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.17, 0.82), mBody);
+      rHood.position.set(0.42, 0.19, 0);
+      const rBack = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.34, 0.80), mBody);
+      rBack.position.set(-0.56, 0.25, 0);
+      roverModel.add(rHood, rBack);
+      [-0.47, 0.47].forEach((zs) => {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.06, 0.06), mGold);
+        rail.position.set(0.02, 0.14, zs);
+        roverModel.add(rail);
+      });
+      const rBull = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.62, 10), mGold);
+      rBull.rotation.x = Math.PI / 2; rBull.position.set(0.76, 0.02, 0);
+      roverModel.add(rBull);
+      [-0.26, 0.26].forEach((zl) => {
+        const bz = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.082, 0.05, 16), mGold);
+        bz.rotation.z = Math.PI / 2; bz.position.set(0.71, 0.06, zl);
+        const lp = new THREE.Mesh(new THREE.CircleGeometry(0.062, 16), mLamp);
+        lp.rotation.y = Math.PI / 2; lp.position.set(0.737, 0.06, zl);
+        roverModel.add(bz, lp);
+      });
+
+      const wheels = [];
+      const tGeo = new THREE.CylinderGeometry(0.27, 0.27, 0.21, 20); tGeo.rotateX(Math.PI / 2);
+      const rmGeo = new THREE.CylinderGeometry(0.155, 0.155, 0.225, 16); rmGeo.rotateX(Math.PI / 2);
+      [[-0.45, -0.07, 0.52], [0.45, -0.07, 0.52], [-0.45, -0.07, -0.52], [0.45, -0.07, -0.52]].forEach((wp) => {
+        const wg = new THREE.Group();
+        wg.position.set(wp[0], wp[1], wp[2]);
+        wg.add(new THREE.Mesh(tGeo, mTire), new THREE.Mesh(rmGeo, mGold));
+        wg.add(new THREE.LineSegments(new THREE.EdgesGeometry(tGeo, 18), new THREE.LineBasicMaterial({ color: 0x38e2ff, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending })));
+        roverModel.add(wg);
+        wheels.push(wg);
+      });
+
+      // 3D 猫猫 MOSS 驾驶员
+      const pCat = new THREE.Group();
+      pCat.position.set(-0.04, 0.16, 0);
+      roverModel.add(pCat);
+      const pTorso = new THREE.Mesh(new THREE.SphereGeometry(0.29, 20, 16), mFur);
+      pTorso.scale.set(0.96, 1.05, 1.06); pTorso.position.y = 0.22;
+      pCat.add(pTorso);
+      [-0.145, 0.145].forEach((zp) => {
+        const paw = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), mFur);
+        paw.scale.set(1.25, 0.82, 0.92); paw.position.set(0.27, 0.22, zp);
+        pCat.add(paw);
+      });
+
+      const camHead = new THREE.Group();
+      camHead.position.set(0.04, 0.68, 0);
+      pCat.add(camHead);
+      const pFace = new THREE.Mesh(new THREE.SphereGeometry(0.325, 22, 18), mFur);
+      pFace.scale.set(0.94, 0.89, 1.03);
+      camHead.add(pFace);
+      [-0.115, 0.115].forEach((ze) => {
+        const ey = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 12), mEye);
+        ey.position.set(0.265, -0.012, ze);
+        const gl = new THREE.Mesh(new THREE.SphereGeometry(0.021, 8, 8), mLamp);
+        gl.position.set(0.324, 0.015, ze - (ze > 0 ? 0.018 : -0.018));
+        camHead.add(ey, gl);
+      });
+      const pNose = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 8), mPink);
+      pNose.position.set(0.312, -0.056, 0);
+      camHead.add(pNose);
+      camHead.add(new THREE.Mesh(new THREE.SphereGeometry(0.39, 26, 20, -Math.PI * 0.67, Math.PI * 1.34, 0, Math.PI * 0.88), mHelmet));
+      const pVisor = new THREE.Mesh(new THREE.TorusGeometry(0.322, 0.026, 10, 32), mGold);
+      pVisor.rotation.y = Math.PI / 2; pVisor.position.set(0.185, -0.01, 0);
+      camHead.add(pVisor);
+      [-1, 1].forEach((sd) => {
+        const dm = new THREE.Mesh(new THREE.SphereGeometry(0.088, 14, 10), mAmber);
+        dm.scale.set(1.05, 0.72, 1.0); dm.position.set(0.145, 0.305, sd * 0.175);
+        const eg = new THREE.Group();
+        eg.position.set(-0.03, 0.365, sd * 0.215); eg.rotation.x = sd * 0.26; eg.rotation.z = -0.10;
+        eg.add(new THREE.Mesh(new THREE.ConeGeometry(0.118, 0.25, 14), mFur));
+        const ei = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.165, 12), mPink);
+        ei.position.set(0.036, -0.012, 0); eg.add(ei);
+        camHead.add(dm, eg);
+      });
+      const pBezel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.145, 0.155), mGold);
+      pBezel.position.set(0.305, 0.245, 0); pBezel.rotation.z = -0.24;
+      const pLens = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.032, 18), mLens);
+      pLens.rotation.z = Math.PI / 2 - 0.24; pLens.position.set(0.368, 0.260, 0);
+      const pHalo = new THREE.Mesh(new THREE.TorusGeometry(0.205, 0.017, 10, 40), mHalo);
+      pHalo.rotation.x = Math.PI / 2; pHalo.position.set(0, 0.61, 0);
+      camHead.add(pBezel, pLens, pHalo);
+
+      const coneGeo = new THREE.ConeGeometry(0.92, 3.05, 18, 1, true);
+      coneGeo.translate(0, -1.525, 0);
+      coneGeo.rotateZ(Math.PI / 2);
+      const scanCone = new THREE.Mesh(coneGeo, new THREE.MeshBasicMaterial({
+        color: 0x38e2ff, transparent: true, opacity: 0.085, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      scanCone.position.set(0.38, 0.255, 0);
+      const coneWireGeo = new THREE.ConeGeometry(0.92, 3.05, 8, 1, true);
+      coneWireGeo.translate(0, -1.525, 0);
+      coneWireGeo.rotateZ(Math.PI / 2);
+      const scanConeWire = new THREE.LineSegments(new THREE.WireframeGeometry(coneWireGeo), new THREE.LineBasicMaterial({
+        color: 0x38e2ff, transparent: true, opacity: 0.28, blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      scanConeWire.position.copy(scanCone.position);
+      camHead.add(scanCone, scanConeWire);
+
+      const z7Light = new THREE.PointLight(0xffe1a8, 1.45, 16, 1.3);
+      z7Light.position.set(2.2, 3.2, 2.8);
+      const z7Rim = new THREE.PointLight(0x52dcff, 1.45, 16, 1.3);
+      z7Rim.position.set(-2.4, 2.8, -2.6);
+      z7.add(z7Light, z7Rim);
+
+      // 前方被锁定的金色几何星核球信标
+      const targetBeacon = new THREE.Group();
+      targetBeacon.position.set(5.6, 0.85, 0);
+      const z7Star = new THREE.Group();
+      z7Star.position.y = 0.75;
+      z7Star.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(0.92, 0)), new THREE.LineBasicMaterial({ color: 0xffd578, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending })));
+      z7Star.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), new THREE.MeshBasicMaterial({ color: 0xfff5d4 })));
+      const bRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.032, 8, 48), new THREE.MeshBasicMaterial({ color: 0xffbe55, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending }));
+      bRing.rotation.x = Math.PI / 2;
+      bRing.position.y = -1.4;
+      targetBeacon.add(z7Star, bRing);
+      z7.add(targetBeacon);
+
+      animators.push((t, dt) => {
+        wheels.forEach((w) => { w.rotation.z -= dt * 3.0; });
+        camHead.rotation.y = Math.sin(t * 1.3) * 0.18;
+        pHalo.position.y = 0.61 + Math.sin(t * 3.1) * 0.03;
+        z7Star.rotation.y += dt * 0.8;
+        z7Star.position.y = 0.75 + Math.sin(t * 2.2) * 0.16;
+        bRing.scale.setScalar(1 + Math.sin(t * 4) * 0.1);
+      });
+
+      // --- ZONE 08 (Z = -560): 终章无界巨型星门 ---
+      const z8 = new THREE.Group();
+      z8.position.set(0, 0.3, -560);
+      scene.add(z8);
+      const portalRings = [];
+      [7.2, 8.4, 9.8].forEach((r, i) => {
+        const pr = new THREE.Mesh(
+          new THREE.TorusGeometry(r, i === 0 ? 0.05 : 0.025, 12, 110),
+          new THREE.MeshBasicMaterial({ color: i === 1 ? 0x38e2ff : 0xffbe55, transparent: true, opacity: 0.78 - i * 0.18, blending: THREE.AdditiveBlending })
+        );
+        pr.position.z = -i * 2.2;
+        z8.add(pr);
+        portalRings.push(pr);
+      });
+      const z8Core = buildNeuralSphere(0.75, 0xffbe55, 0x38e2ff);
+      z8.add(z8Core);
+      animators.push((t, dt) => {
+        portalRings.forEach((p, i) => { p.rotation.z += dt * (i % 2 ? -0.2 : 0.25); });
+        z8Core.rotation.y -= dt * 0.22;
+      });
+
+      // =========================================================================
+      // 3. 八大空间机位编排（真实 Z 轴 560 米跃迁 + 相机倾斜横滚 + 动态广角加速）
+      // =========================================================================
+      const ZONES = [
+        { depth: '000m', name: 'ZONE 01 · GENESIS',     cam: [0, -0.45, 14.8],    look: [0, 0.25, -4],     fov: 46, roll: 0.0 },
+        { depth: '080m', name: 'ZONE 02 · INFLECTION',  cam: [-6.4, 1.4, -65.0],  look: [3.4, 0.2, -80],   fov: 48, roll: -0.035 },
+        { depth: '160m', name: 'ZONE 03 · INVERSE',     cam: [6.8, 4.6, -144.5],  look: [-3.4, -0.6, -160],fov: 50, roll: 0.04 },
+        { depth: '240m', name: 'ZONE 04 · TRINITY',     cam: [-6.2, -1.3, -225.0],look: [3.6, 0.6, -240],  fov: 47, roll: -0.03 },
+        { depth: '320m', name: 'ZONE 05 · PROTOCOL',    cam: [-6.8, 2.8, -305.5], look: [3.6, 0.1, -320],  fov: 46, roll: -0.025 },
+        { depth: '400m', name: 'ZONE 06 · FLYWHEEL',    cam: [6.6, 2.4, -385.0],  look: [-3.6, 0.2, -400], fov: 48, roll: 0.035 },
+        { depth: '480m', name: 'ZONE 07 · EMBODIED',    cam: [-5.6, -1.5, -467.0],look: [3.2, -1.8, -480], fov: 45, roll: -0.02 },
+        { depth: '560m', name: 'ZONE 08 · HORIZON',     cam: [0, 0.25, -541.0],   look: [0, 0.3, -562],    fov: 50, roll: 0.0 },
+      ];
+
+      const NOTES = [
+        '【0:00–0:20｜觉醒】停顿两秒让大屏星门呼吸。开口：“大家好，我们带来的是小猫 MOSS 具身空间操作系统。我们想现场回答一个时代命题：当 AGI 已经足够聪明，它凭什么走出玻璃屏幕？”',
+        '【0:20–0:45｜时代断层】看右侧破碎的玻璃囚笼：“2026 年大模型算力已溢出，但 99% 的 AI 仍被锁在六寸屏幕里。真正稀缺的不是下一个聊天框，而是连接 AGI 与物理世界的第一代空间操作系统。”',
+        '【0:45–1:10｜反向元宇宙】看左侧天穹向山川投射光柱：“上一代元宇宙失败，是因为人不想戴头显逃离现实。我们做的是反向元宇宙——把三维数字孪生空间与云端 AGI 意识，反向具身到现实地板上的物理终端。”',
+        '【1:10–1:40｜不可替代性】三座水晶方尖碑对应三大壁垒：① 快慢双脑异构协同破除云端延迟撞墙；② 跨空间 WebGL 操作系统所见即所控；③ 原生耦合 TokenPay 按次微支付，从第一天起跑通单位经济模型。',
+        '【1:40–1:55｜四层协议栈】指着右侧 3D 四层电路光子流：“从 3D WebGL 控制台，到松果 MiniCPM-o 5 全双工慢脑，到地瓜 X5 与 WHEELTEC C30D 编码器四驱快脑，再到 TokenPay 五折结算层，全栈闭环。”',
+        '【1:55–2:15｜孵化与变现】三级商业飞轮：“短期切入展会、潮流酒吧、品牌快闪做自主寻人迎宾租赁+微支付分成；中期标准化极客具身套件；终局成为多形态硬件的通用空间 OS。”',
+        '【2:15–2:50｜实机出击】点击传送门按钮切入控制台：上传现场主办方/评委照片 → TokenPay 签发追踪协议 → 语音唤醒车顶松果 → 四驱实机锁定抵达身前播报问候！',
+        '【2:50–3:00｜终章星门】金句收尾：“屏幕的边界，不该是智能的边界。谢谢各位评委！”',
+      ];
+
+      const curCam = new THREE.Vector3(...ZONES[0].cam);
+      const tgtCam = new THREE.Vector3(...ZONES[0].cam);
+      const curLook = new THREE.Vector3(...ZONES[0].look);
+      const tgtLook = new THREE.Vector3(...ZONES[0].look);
+      let curFov = ZONES[0].fov, tgtFov = ZONES[0].fov;
+      let curRoll = 0, tgtRoll = 0;
+
+      // 鼠标三维视差 + 按住拖拽自由环视
+      let mx = 0, my = 0;
+      let drag = false, px = 0, py = 0, dragYaw = 0, dragPitch = 0;
+      window.addEventListener('pointermove', (e) => {
+        mx = (e.clientX / window.innerWidth - 0.5) * 2;
+        my = (e.clientY / window.innerHeight - 0.5) * 2;
+        document.documentElement.style.setProperty('--ux', `${(-mx * 14).toFixed(1)}px`);
+        document.documentElement.style.setProperty('--uy', `${(-my * 10).toFixed(1)}px`);
+        if (drag) {
+          dragYaw = clamp(dragYaw - (e.clientX - px) * 0.003, -0.45, 0.45);
+          dragPitch = clamp(dragPitch - (e.clientY - py) * 0.003, -0.3, 0.3);
+          px = e.clientX; py = e.clientY;
+        }
+      });
+      canvas.addEventListener('pointerdown', (e) => { drag = true; px = e.clientX; py = e.clientY; });
+      window.addEventListener('pointerup', () => { drag = false; });
+
+      window.addEventListener('resize', () => {
+        const w = window.innerWidth, h = window.innerHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+        if (composer) composer.setSize(w, h);
+      });
+
+      const slides = Array.from(document.querySelectorAll('.slide'));
+      const track = document.getElementById('zoneTrack');
+      let idx = 0;
+
+      slides.forEach((_, i) => {
+        const b = document.createElement('button');
+        b.className = 'zone-tick' + (i === 0 ? ' active' : '');
+        b.title = ZONES[i].name;
+        b.addEventListener('click', () => go(i));
+        track.appendChild(b);
+      });
+      const ticks = Array.from(track.children);
+
+      const flashEl = document.getElementById('warpFlash');
+      function go(n) {
+        const next = clamp(n, 0, slides.length - 1);
+        if (next !== idx) {
+          flashEl.classList.add('pulse');
+          setTimeout(() => flashEl.classList.remove('pulse'), 110);
+        }
+        idx = next;
+        dragYaw = 0; dragPitch = 0;
+
+        slides.forEach((s, i) => s.classList.toggle('active', i === idx));
+        ticks.forEach((t, i) => t.classList.toggle('active', i === idx));
+
+        const z = ZONES[idx];
+        tgtCam.set(z.cam[0], z.cam[1], z.cam[2]);
+        tgtLook.set(z.look[0], z.look[1], z.look[2]);
+        tgtFov = z.fov;
+        tgtRoll = z.roll;
+
+        document.getElementById('depthReadout').textContent = `Z-CORRIDOR ${z.depth}`;
+        document.getElementById('zoneNameReadout').textContent = z.name;
+        document.getElementById('slideCounter').textContent = `CHAPTER ${String(idx + 1).padStart(2, '0')} / 08`;
+        document.getElementById('notesTitle').textContent = `SPEAKER CUE · 0${idx + 1} / 08 (${z.name})`;
+        document.getElementById('notesBody').textContent = NOTES[idx] || '';
+      }
+
+      document.getElementById('btnPrev').addEventListener('click', () => go(idx - 1));
+      document.getElementById('btnNext').addEventListener('click', () => go(idx + 1));
+      document.getElementById('btnNotes').addEventListener('click', () => document.getElementById('notesDrawer').classList.toggle('open'));
+      document.getElementById('btnFs').addEventListener('click', () => {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+        else document.exitFullscreen?.();
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); go(idx + 1); }
+        else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); go(idx - 1); }
+        else if (e.key.toLowerCase() === 'n') { document.getElementById('notesDrawer').classList.toggle('open'); }
+        else if (e.key.toLowerCase() === 'f') {
+          if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+          else document.exitFullscreen?.();
+        } else if (e.key >= '1' && e.key <= '8') { go(Number(e.key) - 1); }
+      });
+
+      let wheelLock = 0;
+      window.addEventListener('wheel', (e) => {
+        const now = Date.now();
+        if (now - wheelLock < 680) return;
+        if (Math.abs(e.deltaY) > 26) {
+          wheelLock = now;
+          go(idx + (e.deltaY > 0 ? 1 : -1));
+        }
+      }, { passive: true });
+
+      // 3 分钟路演控时器
+      let sec = 180, tInt = null;
+      document.getElementById('btnTimerToggle').addEventListener('click', () => {
+        const b = document.getElementById('btnTimerToggle');
+        if (tInt) { clearInterval(tInt); tInt = null; b.textContent = '继续'; }
+        else {
+          b.textContent = '暂停';
+          tInt = setInterval(() => {
+            sec = Math.max(0, sec - 1);
+            document.getElementById('timerDisplay').textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+            if (sec === 0) { clearInterval(tInt); tInt = null; b.textContent = '结束'; }
+          }, 1000);
+        }
+      });
+      document.getElementById('btnTimerReset').addEventListener('click', () => {
+        clearInterval(tInt); tInt = null; sec = 180;
+        document.getElementById('timerDisplay').textContent = '03:00';
+        document.getElementById('btnTimerToggle').textContent = '计时';
+      });
+
+      // 主渲染循环：计算 Z 轴跃迁速度 → 驱动超空间流光拉长 + 广角冲击 + 相机倾侧过弯
+      const clock = new THREE.Clock();
+      function tick() {
+        requestAnimationFrame(tick);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const t = clock.elapsedTime;
+
+        const prevZ = curCam.z;
+        const k = Math.min(1, dt * 3.1);
+        curCam.lerp(tgtCam, k);
+        curLook.lerp(tgtLook, k);
+
+        const zSpeed = Math.abs(curCam.z - prevZ) / Math.max(dt, 0.008);
+        const warpFactor = clamp(zSpeed / 95, 0, 1.35);
+
+        // 跃迁加速瞬间自动拉开广角 FOV，停止时恢复电影中长焦透视
+        const desiredFov = tgtFov + warpFactor * 14;
+        curFov = lerp(curFov, desiredFov, 0.12);
+        if (Math.abs(camera.fov - curFov) > 0.05) {
+          camera.fov = curFov;
+          camera.updateProjectionMatrix();
+        }
+
+        if (!drag) {
+          dragYaw = lerp(dragYaw, 0, 0.06);
+          dragPitch = lerp(dragPitch, 0, 0.06);
+        }
+
+        camera.position.set(
+          curCam.x + mx * 1.45 + dragYaw * 6,
+          curCam.y - my * 0.95 + dragPitch * 4,
+          curCam.z
+        );
+        camera.lookAt(curLook.x + mx * 0.6, curLook.y - my * 0.4, curLook.z);
+
+        curRoll = lerp(curRoll, tgtRoll - mx * 0.018 + (curCam.x - tgtCam.x) * 0.004, 0.08);
+        camera.rotateZ(curRoll);
+
+        followLight.position.set(camera.position.x, camera.position.y + 3, camera.position.z - 6);
+
+        // 超空间流光随跃迁速度动态伸缩
+        const streakLen = 0.35 + warpFactor * 15.5;
+        warpMat.opacity = 0.24 + warpFactor * 0.58;
+        const wArr = warpGeo.attributes.position.array;
+        for (let i = 0; i < WARP_COUNT; i++) {
+          const s = warpSeeds[i];
+          const idx6 = i * 6;
+          wArr[idx6] = s.x; wArr[idx6 + 1] = s.y; wArr[idx6 + 2] = s.z;
+          wArr[idx6 + 3] = s.x; wArr[idx6 + 4] = s.y; wArr[idx6 + 5] = s.z + streakLen;
+        }
+        warpGeo.attributes.position.needsUpdate = true;
+
+        for (let i = 0; i < animators.length; i++) animators[i](t, dt);
+
+        if (composer) composer.render();
+        else renderer.render(scene, camera);
+      }
+
+      go(0);
+      tick();
+    })();
+  </script>
+</body>
+</html>

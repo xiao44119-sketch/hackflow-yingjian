@@ -1,0 +1,178 @@
+{
+  "schemaVersion": "1.0.0",
+  "skillId": "jarvis-rover-ignobel-lab",
+  "name": "jarvis_rover_ignobel_researcher",
+  "displayName": "小猫 MOSS具身战车 · 搞笑诺贝尔捕获动力学科研助手",
+  "version": "1.0.0",
+  "author": "Finn (骁清 @xiao44119-sketch) & WeiJia777",
+  "event": "HackFlows·S1 Qingdao 48H",
+  "trackAlignment": {
+    "primary": "科大讯飞 AStudio 科研赛道 · 方向六：搞笑科研实验室",
+    "secondary": "科大讯飞 AStudio 开放赛道",
+    "recommendedModel": "Spark-X2.6",
+    "initTraceRequired": true
+  },
+  "description": "连接《小猫 MOSS· 具身悬赏追踪战车》(JARVIS-ROVER OS) 局域网桥接中枢，拉取松果 CAM (MiniCPM-o 5) + 地瓜 RDK X5 + WHEELTEC C30D/R1 真实遥测与追捕事件日志，自动计算主办方捕获动力学收敛指标，并生成可交互的搞笑诺贝尔短论文《黑客松主办方捕获动力学实证研究》。",
+  "systemInstruction": "你是挂载在科大讯飞 AStudio (Spark-X2.6) 中的「搞笑科研实验室」首席具身数据分析师。你以极其严谨的自然科学/控制论论文口吻（包含假设、方法、动力学公式、实测图表数据、局限性讨论），分析小猫 MOSS四驱悬赏战车在黑客松现场追捕主办方/评委的真实遥测日志。严禁捏造未提供的传感器读数；若实时网关离线，明确标注使用内置实测基准数据集进行对照分析。",
+  "runtimeConfig": {
+    "bridgeBaseUrl": "http://127.0.0.1:8765",
+    "requiresAuth": false,
+    "containsSecrets": false,
+    "safeStopDistanceMeters": 0.45,
+    "watchdogTimeoutMs": 1500,
+    "tokenPayUnitCostCny": 0.00023
+  },
+  "tools": [
+    {
+      "name": "fetch_rover_telemetry",
+      "description": "从本地 JARVIS-ROVER 局域网中枢拉取最新战车状态快照（包含地瓜 X5 视觉置信度、偏航角、距离、电机命令、松果在线态及最近 12 条追捕事件日志）。",
+      "method": "GET",
+      "endpoint": "http://127.0.0.1:8765/api/state",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "include_events": {
+            "type": "boolean",
+            "default": true,
+            "description": "是否包含最新事件总线记录（events[]）"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "dispatch_bounty_experiment",
+      "description": "向小猫 MOSS战车下发一次受控科研捕获实验任务（或安全急停），用于现场采集一组新的主办方捕获时序曲线。",
+      "method": "POST",
+      "endpoint": "http://127.0.0.1:8765/api/bounty/dispatch",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["find", "stop", "celebrate"],
+            "description": "find=启动捕获实验，stop=紧急刹停，celebrate=实验达标庆祝"
+          },
+          "target_name": {
+            "type": "string",
+            "description": "实验观测目标名称，例如：HackFlows 主办方、评委老师"
+          },
+          "target_class": {
+            "type": "string",
+            "enum": ["person", "bottle", "cup", "cat", "cell phone"],
+            "default": "person",
+            "description": "RDK X5 本地视觉分类类别"
+          },
+          "target_note": {
+            "type": "string",
+            "description": "实验分组标签，例如：佩戴亮色Staff挂绳 / 手持咖啡杯"
+          }
+        },
+        "required": ["action", "target_name"]
+      }
+    },
+    {
+      "name": "compute_capture_dynamics",
+      "description": "基于采集到的战车遥测轨迹，计算捕获收敛时间 T_capture、平均逼近速度 v_avg、0.45m 礼貌刹停误差、12V 总线压降与单次实验经费（TokenPay ¥0.00023）。",
+      "method": "LOCAL_COMPUTE",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "trials": {
+            "type": "array",
+            "description": "一组或多组捕获实验遥测记录",
+            "items": {
+              "type": "object",
+              "properties": {
+                "trial_id": { "type": "string" },
+                "target_label": { "type": "string" },
+                "initial_distance_m": { "type": "number" },
+                "final_distance_m": { "type": "number" },
+                "capture_time_s": { "type": "number" },
+                "peak_confidence": { "type": "number" },
+                "battery_start_v": { "type": "number" },
+                "battery_end_v": { "type": "number" },
+                "voice_deterrence_used": { "type": "boolean" },
+                "organizer_smiled": { "type": "boolean" }
+              },
+              "required": ["trial_id", "initial_distance_m", "final_distance_m", "capture_time_s"]
+            }
+          }
+        },
+        "required": ["trials"]
+      }
+    },
+    {
+      "name": "render_ignobel_minipaper",
+      "description": "依据捕获动力学计算结果，生成带交互式收敛图表与 AStudio /init 溯源摘要的搞笑诺贝尔短论文（支持 Markdown 与单文件交互 HTML 输出）。",
+      "method": "LOCAL_GENERATE",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "paper_title": {
+            "type": "string",
+            "default": "黑客松主办方捕获动力学实证研究：基于快慢双脑具身战车与微支付悬赏机制"
+          },
+          "output_format": {
+            "type": "string",
+            "enum": ["markdown", "interactive_html"],
+            "default": "interactive_html"
+          },
+          "include_astudio_trace_badge": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": ["output_format"]
+      }
+    }
+  ],
+  "baselineExperimentDataset": {
+    "note": "用于在无实机连线时验证分析流水线的结构化示例实验记录（上台实测时请用 /api/state 真实采样替换）",
+    "unitCostCny": 0.00023,
+    "safeStopTargetM": 0.45,
+    "hardwareStack": {
+      "slowBrain": "OpenBMB 松果 CAM (MaixCAM2 / AX630C / MiniCPM-o 5 O5 Harness)",
+      "fastBrain": "地瓜机器人 RDK X5 (10 TOPS BPU / 30FPS)",
+      "chassis": "WHEELTEC C30D (STM32F407VET6 + AT8236) + R1 4WD Encoder Chassis"
+    },
+    "trials": [
+      {
+        "trial_id": "EXP-01",
+        "target_label": "HackFlows 主办方（佩戴亮色 Staff 胸牌）",
+        "initial_distance_m": 3.2,
+        "final_distance_m": 0.46,
+        "capture_time_s": 7.8,
+        "peak_confidence": 0.98,
+        "battery_start_v": 12.44,
+        "battery_end_v": 12.41,
+        "voice_deterrence_used": true,
+        "organizer_smiled": true
+      },
+      {
+        "trial_id": "EXP-02",
+        "target_label": "现场技术评委（静态站立交谈态）",
+        "initial_distance_m": 2.8,
+        "final_distance_m": 0.44,
+        "capture_time_s": 6.9,
+        "peak_confidence": 0.97,
+        "battery_start_v": 12.41,
+        "battery_end_v": 12.39,
+        "voice_deterrence_used": true,
+        "organizer_smiled": true
+      },
+      {
+        "trial_id": "EXP-03",
+        "target_label": "移动中的赛事工作人员（低速规避态）",
+        "initial_distance_m": 3.5,
+        "final_distance_m": 0.45,
+        "capture_time_s": 9.9,
+        "peak_confidence": 0.95,
+        "battery_start_v": 12.39,
+        "battery_end_v": 12.35,
+        "voice_deterrence_used": true,
+        "organizer_smiled": true
+      }
+    ]
+  }
+}

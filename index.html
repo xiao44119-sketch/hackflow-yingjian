@@ -1,0 +1,1976 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>小猫 MOSS· 具身空间操作系统</title>
+  <script src="https://tokendance.space/hosting/v1/sdk.js"></script>
+  <script src="./assets/lib/three.min.js"></script>
+  <script src="./assets/lib/pp/CopyShader.js"></script>
+  <script src="./assets/lib/pp/LuminosityHighPassShader.js"></script>
+  <script src="./assets/lib/pp/EffectComposer.js"></script>
+  <script src="./assets/lib/pp/RenderPass.js"></script>
+  <script src="./assets/lib/pp/ShaderPass.js"></script>
+  <script src="./assets/lib/pp/UnrealBloomPass.js"></script>
+  <style>
+    @font-face { font-family: 'Space Grotesk'; src: url('./assets/fonts/sg-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+    @font-face { font-family: 'Space Grotesk'; src: url('./assets/fonts/sg-500.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+    @font-face { font-family: 'Space Mono'; src: url('./assets/fonts/sm-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+    @font-face { font-family: 'Space Mono'; src: url('./assets/fonts/sm-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+    @font-face { font-family: 'DisplayCJK'; src: url('./assets/fonts/display-cjk.woff2') format('woff2'); font-weight: 900; font-display: swap; }
+
+    @property --lg { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+    @keyframes plOrbit { to { --lg: 360deg; } }
+    @keyframes laserSweep {
+      0% { left: -12%; opacity: 0; }
+      20% { opacity: 1; }
+      100% { left: 108%; opacity: 0; }
+    }
+    @keyframes deployIn {
+      0% { opacity: 0; clip-path: inset(0 100% 0 0); transform: translateX(-22px) skewX(-5deg); filter: brightness(2.2); }
+      55% { opacity: 1; clip-path: inset(0 0 0 0); transform: translateX(2px) skewX(0.6deg); filter: brightness(1.3); }
+      100% { opacity: 1; clip-path: inset(0 0 0 0); transform: none; filter: none; }
+    }
+
+    :root {
+      --ink: #03050a;
+      --fg: #f3f8fc;
+      --fg-2: #b4c6d6;
+      --mut: #677d92;
+      --line: rgba(180, 224, 255, 0.15);
+      --line-2: rgba(180, 224, 255, 0.08);
+      --gold: #ffbe55;
+      --gold-2: #ffe9be;
+      --gold-line: rgba(255, 190, 85, 0.36);
+      --gold-glow: rgba(255, 190, 85, 0.38);
+      --cyan: #38e2ff;
+      --cyan-line: rgba(56, 226, 255, 0.34);
+      --crimson: #ff4d5e;
+      --emerald: #34d899;
+      --cjk: 'DisplayCJK', 'Space Grotesk', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+      --sans: 'Space Grotesk', 'PingFang SC', 'Hiragino Sans GB', -apple-system, sans-serif;
+      --mono: 'Space Mono', 'SF Mono', ui-monospace, Menlo, monospace;
+      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--ink); color: var(--fg);
+      font-family: var(--sans); -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, a { font-family: inherit; color: inherit; }
+
+    #coreCanvas {
+      position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0;
+      cursor: grab; touch-action: none;
+    }
+    #coreCanvas:active { cursor: grabbing; }
+
+    /* 星港级光学仪器玻璃统一层：胶片噪点 + 舷窗细扫描线 + 渐晕 */
+    .grain {
+      position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0.32; mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.45'/%3E%3C/svg%3E");
+    }
+    .optic-screen {
+      position: fixed; inset: 0; z-index: 2; pointer-events: none;
+      background:
+        repeating-linear-gradient(to bottom, rgba(200, 222, 255, 0.018) 0 1px, transparent 1px 3px),
+        radial-gradient(115% 96% at 50% 47%, transparent 52%, rgba(2, 4, 10, 0.72) 100%);
+    }
+
+    /* 通用四角准星括号工艺（源自 Starport 仪器语言） */
+    .reticle { position: relative; }
+    .reticle::before, .reticle::after {
+      content: ""; position: absolute; width: 9px; height: 9px; border: 1.5px solid var(--gold); pointer-events: none; opacity: 0.75;
+    }
+    .reticle::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+    .reticle::after { right: -1px; bottom: -1px; border-left: 0; border-top: 0; }
+
+    /* ===== 顶部精密观测横梁 ===== */
+    .topbar {
+      position: fixed; top: 16px; left: 22px; right: 22px; z-index: 30;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      pointer-events: none;
+    }
+    .topbar > * { pointer-events: auto; }
+
+    .brand-plate {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 6px 16px 6px 8px;
+      border: 1px solid rgba(255, 190, 85, 0.28);
+      background: linear-gradient(120deg, rgba(9, 17, 29, 0.80), rgba(5, 10, 18, 0.46));
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      cursor: pointer; transition: 0.22s var(--ease);
+    }
+    .brand-plate:hover { border-color: var(--gold); box-shadow: 0 0 20px rgba(255, 190, 85, 0.22); }
+    .brand-avatar {
+      width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex-shrink: 0;
+      border: 1.5px solid var(--gold);
+      box-shadow: 0 0 12px rgba(255, 190, 85, 0.45);
+    }
+    .brand-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--gold);
+      box-shadow: 0 0 10px var(--gold);
+    }
+    .brand-cn { font-family: var(--sans); font-size: 16px; font-weight: 900; letter-spacing: 0.06em; color: #fff; white-space: nowrap; }
+    .brand-en {
+      font-family: var(--mono); font-size: 10px; letter-spacing: 0.22em; color: var(--mut);
+      padding-left: 11px; border-left: 1px solid var(--line-2); text-transform: uppercase;
+    }
+
+    /* 三维镜头视角切换器（强视角感核心交互！） */
+    .cam-switcher {
+      display: inline-flex; align-items: center; gap: 2px;
+      padding: 3px; border: 1px solid var(--line);
+      background: rgba(6, 11, 20, 0.72); backdrop-filter: blur(8px);
+    }
+    .cam-btn {
+      appearance: none; border: 1px solid transparent; background: transparent;
+      padding: 6px 12px; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em;
+      color: var(--fg-2); cursor: pointer; transition: 0.22s var(--ease); white-space: nowrap;
+    }
+    .cam-btn b { color: var(--gold); margin-right: 4px; font-weight: 700; }
+    .cam-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.05); }
+    .cam-btn.active {
+      color: #fff; border-color: var(--gold-line);
+      background: linear-gradient(100deg, rgba(255, 190, 85, 0.18), rgba(9, 17, 29, 0.5));
+      box-shadow: 0 0 16px rgba(255, 190, 85, 0.18);
+    }
+
+    .top-actions { display: inline-flex; align-items: center; gap: 6px; }
+    .inst-btn {
+      appearance: none; display: inline-flex; align-items: center; gap: 6px;
+      height: 33px; padding: 0 12px;
+      border: 1px solid var(--line);
+      background: linear-gradient(120deg, rgba(8, 15, 26, 0.74), rgba(5, 10, 18, 0.42));
+      backdrop-filter: blur(8px);
+      font-family: var(--mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em;
+      color: var(--fg-2); text-decoration: none; cursor: pointer; transition: 0.22s var(--ease);
+      white-space: nowrap;
+    }
+    .inst-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+    .inst-btn:hover, .inst-btn.active {
+      color: #fff; border-color: var(--gold);
+      box-shadow: 0 0 18px rgba(255, 190, 85, 0.22);
+    }
+    .inst-btn.cyan { border-color: var(--cyan-line); color: #ccf7ff; }
+    .inst-btn.cyan:hover { border-color: var(--cyan); box-shadow: 0 0 18px rgba(56, 226, 255, 0.28); }
+    .inst-btn.kill { border-color: rgba(255, 77, 94, 0.42); color: #ff9fa8; background: rgba(255, 77, 94, 0.1); }
+    .inst-btn.kill:hover { border-color: var(--crimson); color: #fff; background: rgba(255, 77, 94, 0.26); }
+
+    /* ===== 左右精密仪器翼板（非圆角卡片，硬朗棱线 + 鼠标微视差） ===== */
+    .wing {
+      position: fixed; top: 68px; bottom: 78px; width: 306px; z-index: 20;
+      display: flex; flex-direction: column; gap: 10px;
+      padding: 15px 15px 14px;
+      background: linear-gradient(145deg, rgba(7, 13, 23, 0.84), rgba(4, 8, 15, 0.62));
+      border: 1px solid var(--line);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      overflow-y: auto; scrollbar-width: none;
+      animation: deployIn 0.72s var(--ease) both;
+      transition: transform 0.36s var(--ease), opacity 0.28s ease;
+    }
+    .wing::-webkit-scrollbar { display: none; }
+    .wing-left {
+      left: 22px; border-left: 2px solid rgba(255, 190, 85, 0.52);
+      transform: translate3d(calc(var(--ux, 0px) * 0.25), calc(var(--uy, 0px) * 0.25), 0);
+    }
+    .wing-right {
+      right: 22px; border-right: 2px solid rgba(56, 226, 255, 0.45);
+      animation-delay: 0.12s;
+      transform: translate3d(calc(var(--ux, 0px) * -0.25), calc(var(--uy, 0px) * -0.25), 0);
+    }
+    body.immersive .wing-left { transform: translateX(-350px); opacity: 0; pointer-events: none; }
+    body.immersive .wing-right { transform: translateX(350px); opacity: 0; pointer-events: none; }
+
+    .mod-hdr {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 7px; border-bottom: 1px solid var(--line-2);
+      font-family: var(--mono); font-size: 10px; letter-spacing: 0.18em; color: var(--mut);
+    }
+    .mod-hdr b { color: var(--gold); font-weight: 700; }
+    .mod-hdr.cyan b { color: var(--cyan); }
+
+    /* 光学靶心照片取景器 */
+    .target-optics {
+      position: relative; height: 112px; overflow: hidden;
+      border: 1px solid rgba(255, 190, 85, 0.28);
+      background:
+        linear-gradient(rgba(3, 6, 12, 0.72), rgba(3, 6, 12, 0.78)),
+        url('./assets/img/cat-moss-rover.jpg') center/cover no-repeat;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+      cursor: pointer; transition: border-color 0.22s;
+    }
+    .ip-showcase-grid {
+      display: grid; grid-template-columns: 0.76fr 1.24fr; gap: 12px; align-items: stretch;
+    }
+    .ip-card {
+      position: relative; border: 1px solid var(--gold-line);
+      background: rgba(4, 8, 16, 0.85); overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+    .ip-card img {
+      width: 100%; height: 220px; object-fit: cover; display: block;
+    }
+    .ip-card-cap {
+      padding: 8px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      border-top: 1px solid var(--line-2); font-family: var(--mono); font-size: 10px; color: var(--fg-2);
+    }
+    .ip-card-cap a { color: var(--gold-2); text-decoration: none; }
+    .ip-card-cap a:hover { color: #fff; text-decoration: underline; }
+    @media (max-width: 700px) {
+      .ip-showcase-grid { grid-template-columns: 1fr; }
+    }
+    .target-optics:hover { border-color: var(--gold); }
+    .target-optics img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.88; }
+    .optic-beam {
+      position: absolute; left: 0; right: 0; height: 1.5px; top: 10%; z-index: 3; pointer-events: none;
+      background: linear-gradient(90deg, transparent, var(--gold), #fff, var(--gold), transparent);
+      box-shadow: 0 0 12px var(--gold);
+      animation: beamScan 3.2s ease-in-out infinite;
+    }
+    @keyframes beamScan { 0%, 100% { top: 8%; opacity: 0.25; } 50% { top: 90%; opacity: 0.95; } }
+    .optic-tag {
+      position: relative; z-index: 2; padding: 4px 10px;
+      background: rgba(3, 6, 12, 0.82); border: 1px solid var(--gold-line);
+      font-family: var(--mono); font-size: 10.5px; color: var(--gold-2); letter-spacing: 0.08em;
+    }
+    .optic-sub { position: relative; z-index: 2; font-size: 10.5px; color: var(--mut); }
+
+    /* Starport 风格激光横扫指令序列行 */
+    .directive-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .dir-item {
+      position: relative; overflow: hidden; text-align: left;
+      padding: 8px 9px;
+      border: 1px solid var(--line); border-left: 2px solid rgba(255, 190, 85, 0.35);
+      background: rgba(8, 15, 26, 0.62);
+      cursor: pointer; transition: 0.22s var(--ease);
+    }
+    .dir-item::after {
+      content: ""; position: absolute; top: -20%; bottom: -20%; left: -15%; width: 2px;
+      transform: skewX(-14deg);
+      background: linear-gradient(180deg, transparent, #fff, var(--gold), transparent);
+      box-shadow: 0 0 12px var(--gold); opacity: 0; pointer-events: none;
+    }
+    .dir-item:hover::after { animation: laserSweep 0.52s ease both; }
+    .dir-item:hover, .dir-item.active {
+      border-color: var(--gold); border-left-color: var(--gold);
+      background: linear-gradient(100deg, rgba(255, 190, 85, 0.16), rgba(8, 15, 26, 0.45));
+    }
+    .dir-code { font-family: var(--mono); font-size: 9px; color: var(--gold); letter-spacing: 0.12em; display: block; }
+    .dir-name { font-size: 12px; font-weight: 700; color: #fff; display: block; margin-top: 2px; }
+
+    .inp-group { display: flex; flex-direction: column; gap: 4px; }
+    .inp-group label { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.14em; color: var(--mut); text-transform: uppercase; }
+    .tac-input, .tac-select {
+      width: 100%; padding: 7px 10px;
+      background: rgba(2, 5, 11, 0.78); border: 1px solid var(--line);
+      color: #fff; font-size: 12px; outline: none; transition: border-color 0.2s;
+    }
+    .tac-input:focus, .tac-select:focus { border-color: var(--gold); }
+
+    .vision-auto-box {
+      padding: 8px 10px;
+      border: 1px solid rgba(56, 226, 255, 0.24);
+      border-left: 2px solid var(--cyan);
+      background: linear-gradient(110deg, rgba(6, 18, 28, 0.72), rgba(3, 6, 12, 0.56));
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .vision-auto-hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: var(--cyan);
+      white-space: nowrap;
+    }
+    .vision-auto-hdr span:last-child { overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--gold-2); }
+    .vision-auto-text {
+      font-size: 11.5px; line-height: 1.5; color: #dbeeff; min-height: 32px;
+    }
+    .vision-auto-text.loading { color: var(--gold-2); }
+    .vision-auto-text.err { color: #ff9ea6; }
+    .snap-btn {
+      appearance: none; height: 28px; width: 100%;
+      border: 1px solid var(--cyan-line);
+      background: linear-gradient(100deg, rgba(56, 226, 255, 0.14), rgba(5, 14, 24, 0.65));
+      color: #c5f4ff; font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+      cursor: pointer; transition: 0.18s;
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .snap-btn:hover { border-color: var(--cyan); color: #fff; box-shadow: 0 0 18px rgba(56, 226, 255, 0.24); }
+    .snap-btn:disabled { opacity: 0.5; cursor: wait; }
+
+    .mode-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    .mode-seg button {
+      appearance: none; padding: 6px 0;
+      border: 1px solid var(--line-2); background: rgba(255, 255, 255, 0.03);
+      font-size: 11px; font-weight: 600; color: var(--fg-2); cursor: pointer; transition: 0.18s;
+    }
+    .mode-seg button.active {
+      border-color: var(--gold); color: var(--gold-2); background: rgba(255, 190, 85, 0.15);
+    }
+
+    /* Starport 旋转流光描边主执行门 */
+    .launch-portal {
+      position: relative; overflow: hidden; width: 100%; height: 42px;
+      display: flex; align-items: center; justify-content: space-between; padding: 0 16px;
+      border: 1px solid rgba(255, 190, 85, 0.55);
+      background: linear-gradient(100deg, rgba(255, 190, 85, 0.22), rgba(9, 18, 30, 0.75));
+      color: #ffffff; font-size: 13px; font-weight: 700; letter-spacing: 0.12em;
+      cursor: pointer; transition: 0.25s var(--ease);
+      box-shadow: 0 0 24px rgba(255, 190, 85, 0.16);
+    }
+    .launch-portal .pl {
+      position: absolute; inset: 0; padding: 1.5px; pointer-events: none;
+      background: conic-gradient(from var(--lg), transparent 0 56%, rgba(255, 190, 85, 0.55) 74%, #fff8e6 86%, rgba(56, 226, 255, 0.6) 95%, transparent 100%);
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor; mask-composite: exclude;
+      animation: plOrbit 3.6s linear infinite;
+    }
+    .launch-portal:hover {
+      box-shadow: 0 0 34px rgba(255, 190, 85, 0.36);
+      background: linear-gradient(100deg, rgba(255, 190, 85, 0.32), rgba(12, 24, 38, 0.82));
+    }
+    .launch-portal:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .aux-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .aux-btn {
+      appearance: none; height: 30px; border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.03);
+      font-family: var(--mono); font-size: 10.5px; color: var(--fg-2);
+      cursor: pointer; transition: 0.18s;
+    }
+    .aux-btn:hover { border-color: var(--gold-line); color: #fff; background: rgba(255, 190, 85, 0.1); }
+
+    /* ===== 右翼精密遥测与战术结算 ===== */
+    .state-strip {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 9px 11px;
+      border: 1px solid var(--gold-line); border-left: 3px solid var(--gold);
+      background: rgba(255, 190, 85, 0.08);
+      font-size: 12px; font-weight: 700; color: var(--gold-2);
+    }
+    .state-strip.searching { border-color: var(--cyan-line); border-left-color: var(--cyan); background: rgba(56, 226, 255, 0.09); color: #c8f7ff; }
+    .state-strip.locked { border-color: rgba(255, 77, 94, 0.48); border-left-color: var(--crimson); background: rgba(255, 77, 94, 0.12); color: #ffc2c8; }
+    .state-strip.arrived { border-color: rgba(52, 216, 153, 0.48); border-left-color: var(--emerald); background: rgba(52, 216, 153, 0.12); color: #bdf8e0; }
+    .state-code { font-family: var(--mono); font-size: 10px; opacity: 0.85; }
+
+    .gauge-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .gauge {
+      padding: 8px 9px; background: rgba(3, 7, 14, 0.68); border: 1px solid var(--line-2);
+    }
+    .gauge.warn { border-color: var(--crimson); background: rgba(255, 77, 94, 0.12); }
+    .g-k { font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em; color: var(--mut); }
+    .g-v { font-family: var(--mono); font-size: 15px; font-weight: 700; color: #fff; margin-top: 3px; }
+    .g-s { font-family: var(--mono); font-size: 9.5px; color: var(--cyan); margin-top: 2px; }
+    .gauge.warn .g-v, .gauge.warn .g-s { color: #ff8e98; }
+
+    .cam-drawer { border: 1px solid var(--line); background: rgba(2, 5, 11, 0.72); }
+    .cam-drawer summary {
+      list-style: none; cursor: pointer; padding: 6px 10px;
+      display: flex; align-items: center; justify-content: space-between;
+      font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; color: var(--fg-2);
+    }
+    .cam-drawer summary::-webkit-details-marker { display: none; }
+    .fpv-toolbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 5px 8px; border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2);
+      background: rgba(5, 12, 22, 0.84);
+    }
+    .fpv-toggle-btn {
+      appearance: none; flex: 1; height: 24px; padding: 0 8px;
+      border: 1px solid var(--cyan-line);
+      background: linear-gradient(100deg, rgba(56, 226, 255, 0.16), rgba(5, 12, 22, 0.7));
+      color: #c8f7ff; font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em;
+      cursor: pointer; transition: 0.18s; white-space: nowrap;
+    }
+    .fpv-toggle-btn:hover { border-color: var(--cyan); color: #fff; box-shadow: 0 0 12px rgba(56, 226, 255, 0.28); }
+    .fpv-toggle-btn.live {
+      border-color: rgba(255, 77, 94, 0.58);
+      background: linear-gradient(100deg, rgba(255, 77, 94, 0.24), rgba(14, 7, 12, 0.78));
+      color: #ffc5cb;
+    }
+    .fpv-src-pill {
+      font-family: var(--mono); font-size: 9px; letter-spacing: 0.08em;
+      color: var(--gold-2); padding: 2px 6px; border: 1px solid var(--gold-line);
+      background: rgba(255, 190, 85, 0.08); white-space: nowrap;
+    }
+    .cam-view {
+      position: relative; height: 102px; background: #020409;
+      display: flex; align-items: center; justify-content: center;
+      font-family: var(--mono); font-size: 10px; color: var(--mut);
+    }
+    .cam-view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
+
+    .dossier-box {
+      position: relative; padding: 11px 12px;
+      border: 1px solid var(--gold-line);
+      background: linear-gradient(155deg, rgba(255, 190, 85, 0.08), rgba(5, 10, 18, 0.82));
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .ds-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+    .ds-title { font-size: 13.5px; font-weight: 700; color: var(--gold-2); }
+    .ds-rank { font-family: var(--mono); font-size: 9.5px; color: var(--cyan); letter-spacing: 0.12em; }
+    .ds-line { font-size: 11.5px; line-height: 1.52; color: var(--fg-2); }
+    .ds-speech {
+      padding: 7px 9px; background: rgba(2, 5, 10, 0.65); border-left: 2px solid var(--gold);
+      font-size: 11.5px; color: #fff; line-height: 1.45;
+    }
+    .ds-ledger {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-top: 6px; border-top: 1px solid var(--line-2);
+      font-family: var(--mono); font-size: 10px; color: var(--fg-2);
+    }
+    .ds-ledger b { color: var(--emerald); }
+
+    /* ===== 星港虚拟比例手柄 + 实时动力遥测舱 ===== */
+    .joy-deck {
+      padding: 8px 9px; border: 1px solid var(--line);
+      background: linear-gradient(145deg, rgba(4, 10, 20, 0.84), rgba(3, 6, 12, 0.72));
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .joy-hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: var(--mut);
+      white-space: nowrap;
+    }
+    .joy-hdr b { color: var(--gold); }
+    .joy-hdr span.live { color: var(--emerald); }
+    .joy-body { display: flex; align-items: center; gap: 10px; }
+    .joy-pad {
+      position: relative; width: 86px; height: 86px; flex-shrink: 0;
+      border-radius: 50%;
+      border: 1px solid rgba(56, 226, 255, 0.36);
+      background:
+        radial-gradient(circle at center, rgba(56, 226, 255, 0.12) 0%, rgba(4, 10, 18, 0.92) 64%, rgba(2, 5, 10, 0.98) 100%);
+      touch-action: none; user-select: none; cursor: crosshair;
+      box-shadow: inset 0 0 18px rgba(56, 226, 255, 0.12);
+      transition: border-color 0.18s, box-shadow 0.18s;
+    }
+    .joy-pad.active {
+      border-color: var(--gold);
+      box-shadow: inset 0 0 22px rgba(255, 190, 85, 0.22), 0 0 14px rgba(255, 190, 85, 0.22);
+    }
+    .joy-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .joy-knob {
+      position: absolute; left: 50%; top: 50%; width: 26px; height: 26px;
+      margin-left: -13px; margin-top: -13px; border-radius: 50%;
+      border: 1.5px solid var(--gold);
+      background: radial-gradient(circle at 35% 35%, #fff5d4, var(--gold) 58%, #8f530a 100%);
+      box-shadow: 0 0 14px rgba(255, 190, 85, 0.55);
+      pointer-events: none; will-change: transform;
+    }
+    .joy-pad.active .joy-knob {
+      border-color: #fff;
+      box-shadow: 0 0 18px rgba(56, 226, 255, 0.8), 0 0 10px rgba(255, 190, 85, 0.8);
+    }
+    .joy-stats { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+    .joy-thr-row {
+      display: flex; align-items: baseline; justify-content: space-between;
+      font-family: var(--mono); font-size: 9.5px; color: var(--fg-2);
+    }
+    .joy-thr-row b { font-size: 13px; color: var(--gold-2); }
+    .joy-bar-track {
+      height: 5px; width: 100%; background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--line-2); overflow: hidden;
+    }
+    .joy-bar-fill {
+      height: 100%; width: 0%;
+      background: linear-gradient(90deg, var(--cyan), var(--gold));
+      box-shadow: 0 0 8px var(--gold);
+      transition: width 0.06s linear;
+    }
+    .joy-vec-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+    .joy-vec-cell {
+      padding: 3px 5px; background: rgba(2, 5, 11, 0.72); border: 1px solid var(--line-2);
+      font-family: var(--mono); font-size: 9px; color: var(--mut);
+    }
+    .joy-vec-cell b { display: block; font-size: 10.5px; color: #fff; margin-top: 1px; }
+    .joy-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+    .joy-mini-btn {
+      appearance: none; height: 22px; border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.04); color: var(--fg-2);
+      font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0.06em;
+      cursor: pointer; transition: 0.16s;
+    }
+    .joy-mini-btn:hover { border-color: var(--gold); color: #fff; }
+    .joy-mini-btn.halt { border-color: rgba(255, 77, 94, 0.45); color: #ff9ea6; background: rgba(255, 77, 94, 0.1); }
+    .joy-mini-btn.halt:hover { border-color: var(--crimson); color: #fff; background: rgba(255, 77, 94, 0.28); }
+
+    /* ===== 底部中央主控通信台 ===== */
+    .console-dock {
+      position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 25;
+      width: min(630px, calc(100vw - 44px));
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 10px 8px 14px;
+      background: linear-gradient(120deg, rgba(7, 13, 23, 0.88), rgba(4, 8, 15, 0.78));
+      border: 1px solid var(--gold-line);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+    }
+    .eq-bars { display: flex; align-items: flex-end; gap: 2px; height: 13px; flex-shrink: 0; }
+    .eq-bars i { width: 2px; background: var(--gold); animation: eqPulse 0.95s ease-in-out infinite; }
+    .eq-bars i:nth-child(1) { height: 5px; }
+    .eq-bars i:nth-child(2) { height: 12px; animation-delay: 0.16s; }
+    .eq-bars i:nth-child(3) { height: 7px; animation-delay: 0.32s; }
+    @keyframes eqPulse { 0%, 100% { transform: scaleY(0.45); opacity: 0.55; } 50% { transform: scaleY(1); opacity: 1; } }
+
+    .console-quote {
+      flex: 1.05; min-width: 0; font-size: 12px; color: var(--gold-2);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .console-form { flex: 0.95; display: flex; align-items: center; gap: 5px; min-width: 210px; }
+    .console-inp {
+      flex: 1; min-width: 0; height: 30px; padding: 0 10px;
+      background: rgba(2, 5, 11, 0.85); border: 1px solid var(--line);
+      color: #fff; font-size: 12px; outline: none;
+    }
+    .console-inp:focus { border-color: var(--gold); }
+    .sq-btn {
+      appearance: none; width: 30px; height: 30px; flex-shrink: 0;
+      display: grid; place-items: center;
+      border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--fg-2);
+      cursor: pointer; transition: 0.18s;
+    }
+    .sq-btn:hover { border-color: var(--gold); color: #fff; }
+    .sq-btn.listening { border-color: var(--crimson); color: var(--crimson); background: rgba(255, 77, 94, 0.15); }
+    .sq-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+
+    /* 弹窗 */
+    .modal-mask {
+      position: fixed; inset: 0; z-index: 60; display: none;
+      align-items: center; justify-content: center; padding: 18px;
+      background: rgba(2, 4, 10, 0.78); backdrop-filter: blur(10px);
+    }
+    .modal-mask.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 456px; max-height: 86vh; overflow-y: auto;
+      padding: 20px; background: #070c16;
+      border: 1px solid var(--gold-line); border-top: 2px solid var(--gold);
+      box-shadow: 0 28px 72px rgba(0, 0, 0, 0.75);
+      display: flex; flex-direction: column; gap: 13px;
+    }
+    .modal-head { display: flex; align-items: center; justify-content: space-between; }
+    .modal-head h3 { font-size: 15px; font-weight: 700; color: var(--gold-2); letter-spacing: 0.06em; }
+    .note-panel {
+      font-size: 11.5px; line-height: 1.65; color: var(--fg-2);
+      padding: 10px 12px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line-2);
+    }
+    .note-panel code { font-family: var(--mono); font-size: 10.5px; color: var(--cyan); }
+
+    .toast {
+      position: fixed; top: 68px; left: 50%; transform: translateX(-50%) translateY(-8px);
+      z-index: 80; padding: 7px 16px;
+      background: rgba(5, 10, 18, 0.95); border: 1px solid var(--gold);
+      font-family: var(--mono); font-size: 11px; color: #fff;
+      opacity: 0; pointer-events: none; transition: 0.22s;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* ===== 移动端零重叠精准分区 ===== */
+    .mobile-tabs { display: none; }
+    @media (max-width: 1120px) {
+      .topbar {
+        top: 8px; left: 10px; right: 10px; flex-wrap: wrap; gap: 6px;
+        background: rgba(5, 9, 17, 0.86); padding: 8px 10px; border: 1px solid var(--line);
+      }
+      .brand-plate { border: 0; background: none; padding: 0; }
+      .brand-en, .cam-switcher { display: none; }
+      .top-actions { width: 100%; justify-content: space-between; gap: 4px; }
+      .inst-btn { flex: 1; min-width: 0; justify-content: center; padding: 0 3px; height: 28px; font-size: 9.5px; letter-spacing: 0.02em; }
+      .inst-btn svg { display: none; }
+      #btnVoiceToggle svg { display: block; }
+
+      .mobile-tabs {
+        position: fixed; top: 88px; left: 10px; right: 10px; z-index: 24;
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      }
+      .mobile-tabs button {
+        appearance: none; height: 32px;
+        background: rgba(6, 11, 20, 0.85); border: 1px solid var(--line);
+        font-family: var(--mono); font-size: 11px; color: var(--fg-2);
+      }
+      .mobile-tabs button.active {
+        border-color: var(--gold); color: var(--gold-2); background: rgba(255, 190, 85, 0.16);
+      }
+
+      .wing {
+        top: 128px; bottom: 96px; left: 10px; right: 10px; width: auto;
+        transform: none !important; display: none;
+      }
+      .wing.mob-show { display: flex; }
+
+      .console-dock {
+        bottom: 8px; left: 10px; right: 10px; width: auto; transform: none;
+        flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 10px;
+      }
+      .console-top { display: flex; align-items: center; gap: 8px; }
+      .console-form { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="coreCanvas"></canvas>
+  <div class="grain"></div>
+  <div class="optic-screen"></div>
+
+  <!-- 顶部精密观测横梁 -->
+  <header class="topbar">
+    <div class="brand-plate reticle" id="btnBrandIp" title="查看猫猫 MOSS IP 视觉档案">
+      <img class="brand-avatar" src="./assets/img/cat-moss-avatar.jpg" alt="猫猫 MOSS" />
+      <span class="brand-cn">小猫 MOSS</span>
+      <span class="brand-en">EMBODIED SPATIAL OS</span>
+    </div>
+
+    <!-- 三机位空间镜头切换器 -->
+    <div class="cam-switcher" id="camSwitcher">
+      <button class="cam-btn active" data-cam="core"><b>01</b>意识主核</button>
+      <button class="cam-btn" data-cam="overwatch"><b>02</b>空间俯冲</button>
+      <button class="cam-btn" data-cam="chase"><b>03</b>猫猫战车</button>
+      <button class="cam-btn" id="btnImmersive"><b>04</b>纯享视野</button>
+    </div>
+
+    <div class="top-actions">
+      <button class="inst-btn" id="btnOpenIp" style="border-color:var(--gold-line);color:var(--gold-2);">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 10.5h.01M15.5 10.5h.01M9.5 14.5c1.4 1.2 3.6 1.2 5 0"/></svg>IP 形象
+      </button>
+      <button class="inst-btn cyan" id="btnOpenWallet">
+        <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12"/><circle cx="16" cy="12" r="1.5"/></svg>TOKENPAY
+      </button>
+      <button class="inst-btn" id="btnOpenHardware">
+        <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>硬件链路
+      </button>
+      <a class="inst-btn" id="btnOpenPitch" href="./" target="_blank" rel="noopener" style="display:none;">
+        <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>3D 路演
+      </a>
+      <button class="inst-btn active" id="btnVoiceToggle" title="语音播报开关">
+        <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+      </button>
+      <button class="inst-btn kill" id="btnEmergencyStop">制动</button>
+    </div>
+  </header>
+
+  <!-- 移动端分区导航 -->
+  <div class="mobile-tabs" id="mobileTabs">
+    <button class="active" data-mob="core">01 三维空间</button>
+    <button data-mob="left">02 任务派发</button>
+    <button data-mob="right">03 遥测结算</button>
+  </div>
+
+  <!-- 左翼：目标捕获与空间协议下发 -->
+  <aside class="wing wing-left reticle" id="panelLeft">
+    <div class="mod-hdr">
+      <b>01 // TARGET ACQUISITION</b>
+      <span>SPATIAL LOCK</span>
+    </div>
+
+    <label class="target-optics" id="photoDropZone">
+      <input type="file" id="photoInput" accept="image/*" hidden />
+      <img id="targetPhotoImg" alt="" style="display:none;" />
+      <div class="optic-beam"></div>
+      <span class="optic-tag" id="photoHint">LOAD TARGET OPTICS</span>
+      <span class="optic-sub" id="photoSub">上传照片或由松果直拍自动提取特征</span>
+    </label>
+
+    <button type="button" class="snap-btn" id="btnPineacamSnap">
+      <span>松果直拍识图 · MiniCPM-V</span>
+    </button>
+
+    <div class="directive-list">
+      <button class="dir-item active" data-code="T-01" data-name="T-01 · 主办方" data-cls="person">
+        <span class="dir-code">T-01 // TARGET</span>
+        <span class="dir-name">主办方目标</span>
+      </button>
+      <button class="dir-item" data-code="T-02" data-name="T-02 · 评委" data-cls="person">
+        <span class="dir-code">T-02 // TARGET</span>
+        <span class="dir-name">评委目标</span>
+      </button>
+      <button class="dir-item" data-code="T-03" data-name="T-03 · 物品" data-cls="cup">
+        <span class="dir-code">T-03 // TARGET</span>
+        <span class="dir-name">物品目标</span>
+      </button>
+      <button class="dir-item" data-code="T-04" data-name="T-04 · 巡检" data-cls="person">
+        <span class="dir-code">T-04 // PATROL</span>
+        <span class="dir-name">自主巡检</span>
+      </button>
+    </div>
+
+    <div class="inp-group">
+      <label>TARGET CODENAME // 目标代称</label>
+      <input class="tac-input" id="inputTargetName" value="T-01 · 主办方" />
+    </div>
+
+    <div class="vision-auto-box">
+      <div class="vision-auto-hdr">
+        <span>AUTO VISION</span>
+        <span id="visionMetaTag">MINICPM-V</span>
+      </div>
+      <div class="vision-auto-text" id="visionAutoText">等待松果直拍或载入参考照，视觉模型将自动识别特征（无需手动描述）。</div>
+    </div>
+
+    <div class="inp-group">
+      <label>PERSONA MATRIX // 响应人格</label>
+      <div class="mode-seg" id="personaRow">
+        <button class="active" data-persona="classic">经典管家</button>
+        <button data-persona="roast">锋锐极客</button>
+        <button data-persona="hype">高燃战地</button>
+      </div>
+    </div>
+
+    <button class="launch-portal" id="btnDispatchBounty">
+      <span class="pl"></span>
+      <span id="launchText">启动空间实体追踪</span>
+      <span style="color:var(--gold);font-family:var(--mono);">↗</span>
+    </button>
+
+    <div class="aux-row">
+      <button class="aux-btn" id="btnSimulateLock">抵达锁定演练</button>
+      <button class="aux-btn" id="btnCycleSpectrum">切换意识光谱</button>
+    </div>
+  </aside>
+
+  <!-- 右翼：底层遥测与商业结算档案 -->
+  <aside class="wing wing-right reticle" id="panelRight">
+    <div class="mod-hdr cyan">
+      <b>02 // EMBODIED TELEMETRY</b>
+      <span id="roverProtoTag">RDK-X5 · C30D</span>
+    </div>
+
+    <div class="state-strip" id="roverStateBanner">
+      <span id="roverStateText">系统待命 · 准备部署</span>
+      <span class="state-code" id="roverMotorCmd">IDLE</span>
+    </div>
+
+    <div class="gauge-grid">
+      <div class="gauge" id="battCard">
+        <div class="g-k">POWER BUS</div>
+        <div class="g-v" id="mBattery">12.4V</div>
+        <div class="g-s" id="battWarnTag">NOMINAL</div>
+      </div>
+      <div class="gauge">
+        <div class="g-k">ENCODERS MM/S</div>
+        <div class="g-v" id="mEncoder">0 / 0</div>
+        <div class="g-s" id="mConfidence">LOCK 0%</div>
+      </div>
+      <div class="gauge">
+        <div class="g-k">BEARING / IMU</div>
+        <div class="g-v" id="mBearing">0°</div>
+        <div class="g-s" id="mImuPR">P 0° · R 0°</div>
+      </div>
+      <div class="gauge">
+        <div class="g-k">RANGE VECTOR</div>
+        <div class="g-v" id="mDistance">-- m</div>
+        <div class="g-s">BRAKE @ 0.45m</div>
+      </div>
+    </div>
+
+    <details class="cam-drawer" id="camDetails">
+      <summary>
+        <span>OPTICAL FEED // 松果前视 FPV</span>
+        <span id="camStatusTag" style="color:var(--cyan);">STANDBY</span>
+      </summary>
+      <div class="fpv-toolbar">
+        <button type="button" class="fpv-toggle-btn" id="btnToggleFpv">开启松果 FPV → 3D 投屏</button>
+        <span class="fpv-src-pill" id="fpvSourceBadge">STANDBY</span>
+      </div>
+      <div class="cam-view">
+        <img id="roverCamImg" alt="Rover Optics" />
+        <span id="camPlaceholder">点击上方按钮开启松果实时前视投屏</span>
+      </div>
+    </details>
+
+    <div class="mod-hdr" style="margin-top:2px;">
+      <b>03 // TACTICAL DOSSIER</b>
+      <button class="aux-btn" id="btnExportCard" style="height:22px;padding:0 8px;font-size:9.5px;">EXPORT PNG</button>
+    </div>
+
+    <div class="dossier-box">
+      <div class="ds-top">
+        <span class="ds-title" id="dCodename">协议 · 跨越屏幕</span>
+        <span class="ds-rank" id="dThreat">PRIORITY S</span>
+      </div>
+      <div class="ds-line" id="dSignature">载入目标参考照并下发空间指令，小猫 MOSS将同步激活端侧视觉与四驱实体闭环追踪。</div>
+      <div class="ds-line" style="color:var(--mut);" id="dPlan">双脑链路：端侧全双工慢脑语义确认 × 10 TOPS 快脑 30FPS 闭环逼近。</div>
+      <div class="ds-speech" id="dSpeech">“屏幕的边界，不该是智能的边界。随时可以出发。”</div>
+      <div class="ds-ledger">
+        <span id="dBillingCost">TOKENPAY · <b>¥0.00023</b></span>
+        <span id="dBillingBadge" style="color:var(--gold);">50% OFF</span>
+      </div>
+    </div>
+
+    <div class="joy-deck" aria-label="虚拟比例手柄 (拖拽 / WASD / 外接手柄)">
+      <div class="joy-hdr">
+        <b>PROPORTIONAL // 比例动力</b>
+        <span id="gamepadBadge">拖拽 / WASD / 手柄</span>
+      </div>
+      <div class="joy-body">
+        <div class="joy-pad" id="joyPad" role="application" aria-label="拖拽控制车速与转向，松手即停">
+          <svg class="joy-svg" viewBox="0 0 86 86" aria-hidden="true">
+            <circle cx="43" cy="43" r="34" fill="none" stroke="rgba(56,226,255,0.22)" stroke-width="1" stroke-dasharray="3 3" />
+            <circle cx="43" cy="43" r="14" fill="none" stroke="rgba(255,190,85,0.24)" stroke-width="1" />
+            <line x1="43" y1="6" x2="43" y2="80" stroke="rgba(180,224,255,0.14)" stroke-width="1" />
+            <line x1="6" y1="43" x2="80" y2="43" stroke="rgba(180,224,255,0.14)" stroke-width="1" />
+            <line id="joyVecLine" x1="43" y1="43" x2="43" y2="43" stroke="#ffbe55" stroke-width="2" stroke-linecap="round" />
+          </svg>
+          <div class="joy-knob" id="joyKnob"></div>
+        </div>
+        <div class="joy-stats">
+          <div class="joy-thr-row">
+            <span>THROTTLE</span>
+            <b id="joyThrottleVal">0%</b>
+          </div>
+          <div class="joy-bar-track"><div class="joy-bar-fill" id="joyThrottleBar"></div></div>
+          <div class="joy-vec-grid">
+            <div class="joy-vec-cell">VX<b id="joyVxVal">+0.00 m/s</b></div>
+            <div class="joy-vec-cell">VZ<b id="joyVzVal">+0.00 r/s</b></div>
+          </div>
+          <div class="joy-actions">
+            <button type="button" class="joy-mini-btn" id="btnSpeedGear" title="切换室内慢速 / 标准动力档">STD 0.6m/s</button>
+            <button type="button" class="joy-mini-btn halt" id="btnJoyHalt" title="Space 急停">HALT 急停</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 底部中央主控通信台 -->
+  <footer class="console-dock reticle">
+    <div class="console-top" style="display:flex;align-items:center;gap:10px;flex:1.05;min-width:0;">
+      <div class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="console-quote" id="jarvisQuote">小猫 MOSS 空间操作系统已就绪，拖拽或切换顶栏机位可自由环视三维沙盘。</div>
+    </div>
+    <form class="console-form" id="cmdForm">
+      <button type="button" class="sq-btn" id="btnMic" title="语音指令">
+        <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>
+      </button>
+      <input class="console-inp" id="cmdInput" placeholder="直接对话小猫 MOSS（实扣 TokenPay）/ 或说「去找主办方」" />
+      <button type="submit" class="sq-btn" title="执行" style="border-color:var(--gold-line);color:var(--gold);">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+      </button>
+    </form>
+  </footer>
+
+  <div class="toast" id="toastBox"></div>
+
+  <!-- TokenPay 商业结算中心 -->
+  <div class="modal-mask" id="modalWallet">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>TOKENPAY // 算力微支付结算网络</h3>
+        <button class="aux-btn" data-close="modalWallet" style="padding:0 12px;">关闭</button>
+      </div>
+      <div class="note-panel" id="tpChannelStatus">
+        已绑定 <strong>TokenPay（Token 钱包）</strong>正式应用 <code>01MA657SZZ0HA2ZH0X05TFC4X1</code>（底层托管于 <code>tokendance.space</code>），自动携带 <code>X-App-URL</code> 归因头与 <code>TokenDance-Recovery-Action</code> 异常恢复机制。
+      </div>
+      <div class="aux-row" id="tpOAuthBar">
+        <button class="aux-btn" id="btnOAuthLogin" style="border-color:var(--gold);color:var(--gold-2);background:rgba(255,190,85,0.12);">连接我的 TokenPay 钱包 (OAuth PKCE)</button>
+        <button class="aux-btn" id="btnOAuthLogout" style="display:none;max-width:92px;">解除授权</button>
+      </div>
+      <div class="note-panel" id="tpRetryBanner" style="display:none;border-color:rgba(255,77,94,0.48);background:rgba(255,77,94,0.1);color:#ffd2d7;">
+        <div id="tpRecoveryMsg" style="margin-bottom:8px;">检测到 TokenDance 账户余额不足。请先前往官方钱包完成充值，随后一键无缝重跑原任务：</div>
+        <div class="aux-row">
+          <button class="aux-btn" id="btnGoRecharge" style="border-color:var(--gold-line);color:var(--gold-2);">去 TokenDance 充值 ↗</button>
+          <button class="aux-btn" id="btnRecoveryReauth" style="display:none;border-color:var(--gold);color:var(--gold-2);">重新 OAuth 授权并续跑 ↗</button>
+          <button class="aux-btn" id="btnRetryAfterTopup" style="border-color:var(--emerald);color:#9df7cf;">已处理，自动重试原任务</button>
+        </div>
+      </div>
+      <div class="gauge-grid">
+        <div class="gauge"><div class="g-k">SETTLED MISSIONS</div><div class="g-v" id="stCalls">0</div></div>
+        <div class="gauge"><div class="g-k">TOTAL PAID</div><div class="g-v" id="stPaid">¥0.0000</div></div>
+        <div class="gauge"><div class="g-k">50% OFF SAVED</div><div class="g-v" id="stSaved" style="color:var(--emerald);">¥0.0000</div></div>
+        <div class="gauge"><div class="g-k">TOKENS</div><div class="g-v" id="stTotalTokens">0</div></div>
+      </div>
+      <div class="inp-group">
+        <label>INFERENCE CHANNEL // 结算模型通道</label>
+        <select class="tac-select" id="selectModel">
+          <option value="deepseek-flash-latest">deepseek-flash-latest · 官方默认五折主力</option>
+          <option value="deepseek-v4.1-flash">deepseek-v4.1-flash · 最新高速通道</option>
+          <option value="deepseek-v4-flash-0731">deepseek-v4-flash-0731 · 0731 稳定版</option>
+        </select>
+      </div>
+      <div class="inp-group">
+        <label>REDEEM CREDIT // 额度码核销</label>
+        <div style="display:flex;gap:6px;">
+          <input class="tac-input" id="inputRedeemCode" placeholder="输入 TokenDance 兑换码" />
+          <button class="aux-btn" id="btnRedeem" style="padding:0 16px;white-space:nowrap;flex-shrink:0;border-color:var(--gold-line);color:var(--gold-2);">核销</button>
+        </div>
+      </div>
+      <div class="aux-row">
+        <button class="aux-btn" id="btnCheckBalance">查询账户余额</button>
+        <button class="aux-btn" id="btnCheckPricing">分润价目</button>
+        <button class="aux-btn" id="btnOpenTDPortal" style="border-color:var(--gold-line);color:var(--gold-2);">官方钱包 ↗</button>
+      </div>
+      <div id="walletResult" style="font-size:11.5px;color:var(--gold-2);min-height:16px;white-space:pre-wrap;max-height:140px;overflow-y:auto;"></div>
+      <details style="font-size:11px;color:var(--mut);">
+        <summary style="cursor:pointer;">应用归因标识与临时会话密钥（不写入本地存储）</summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+          <input class="tac-input" id="inputAppUrl" value="https://tokendance.space/apps/01MA657SZZ0HA2ZH0X05TFC4X1" readonly />
+          <input class="tac-input" id="inputManualKey" type="password" placeholder="可选：粘贴已有 TokenDance API Key（仅存内存，不写 localStorage）" />
+          <button class="aux-btn" id="btnSaveManualTP">应用到当前会话内存</button>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- 猫猫 MOSS IP 视觉档案弹窗 -->
+  <div class="modal-mask" id="modalIp">
+    <div class="modal" style="width:min(680px, calc(100vw - 24px));">
+      <div class="modal-head">
+        <h3>CAT MOSS // 萌系 3D 潮玩 IP 视觉档案</h3>
+        <button class="aux-btn" data-close="modalIp" style="padding:0 12px;">关闭</button>
+      </div>
+      <div class="note-panel">
+        头戴珍珠黑香槟金宇航头盔、额头搭载 <strong>松果 CAM 红金镜头</strong>、驾驶 <strong>地瓜 X5 四驱战车</strong> 的「猫猫 MOSS」已同步构建为网页端 <strong>实时可旋转 3D WebGL 雕塑模型</strong>。
+      </div>
+      <div class="ip-showcase-grid">
+        <div class="ip-card">
+          <img src="./assets/img/cat-moss-portrait.jpg" alt="猫猫 MOSS 3:4 潮玩主形象" />
+          <div class="ip-card-cap">
+            <span>3:4 盲盒主形象</span>
+            <a href="./assets/img/cat-moss-portrait.jpg" download="cat-moss-portrait.jpg">保存原图 ↓</a>
+          </div>
+        </div>
+        <div class="ip-card">
+          <img src="./assets/img/cat-moss-rover.jpg" alt="猫猫 MOSS 四驱战车联动海报" />
+          <div class="ip-card-cap">
+            <span>16:9 战车星核联动</span>
+            <a href="./assets/img/cat-moss-rover.jpg" download="cat-moss-rover.jpg">保存原图 ↓</a>
+          </div>
+        </div>
+      </div>
+      <div class="aux-row">
+        <button class="aux-btn" id="btnJumpCat3D" style="border-color:var(--gold);color:var(--gold-2);background:rgba(255,190,85,0.14);">切到 3D 猫猫战车近景特写 ↗</button>
+        <button class="aux-btn" data-close="modalIp">返回空间指挥舱</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 硬件链路弹窗 -->
+  <div class="modal-mask" id="modalHardware">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>HARDWARE // 具身硬件链路配置</h3>
+        <button class="aux-btn" data-close="modalHardware" style="padding:0 12px;">关闭</button>
+      </div>
+      <div class="inp-group">
+        <label>LAN BRIDGE HUB // 本机中枢地址</label>
+        <div style="display:flex;gap:6px;">
+          <input class="tac-input" id="inputBridgeUrl" value="http://127.0.0.1:8765" />
+          <button class="aux-btn" id="btnSaveBridge" style="padding:0 14px;border-color:var(--gold-line);color:var(--gold-2);">连接</button>
+        </div>
+      </div>
+      <div class="inp-group">
+        <label>RDK-X5 · C30D ROVER // 战车节点地址</label>
+        <div style="display:flex;gap:6px;">
+          <input class="tac-input" id="inputX5Url" placeholder="http://<X5_IP>:8000" />
+          <button class="aux-btn" id="btnSaveX5" style="padding:0 14px;">同步</button>
+        </div>
+      </div>
+      <div class="inp-group">
+        <label>VISION &amp; DRIVER HOT-SWITCH // 车端策略热切换（免重启）</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <select class="tac-select" id="selectTrackerMode">
+            <option value="badge_color">badge_color · 挂绳/色标锁人（现场最稳）</option>
+            <option value="face_photo">face_photo · 参考照人脸比对</option>
+            <option value="person_motion">person_motion · 行人动态追踪</option>
+            <option value="sim">sim · 高拟真演练态</option>
+          </select>
+          <select class="tac-select" id="selectBadgeColor">
+            <option value="orange">色标：橙红挂绳 (orange)</option>
+            <option value="green">色标：荧光绿工牌 (green)</option>
+            <option value="cyan">色标：科技青蓝 (cyan)</option>
+            <option value="red">色标：正红工作牌 (red)</option>
+            <option value="amber">色标：琥珀黄牌 (amber)</option>
+          </select>
+        </div>
+        <button class="aux-btn" id="btnApplyRoverCfg" style="margin-top:6px;border-color:var(--cyan-line);color:#b7f3ff;">下发视觉策略到地瓜 X5</button>
+      </div>
+      <div class="note-panel">
+        1. 中枢：<code>python3 bridge/bridge_server.py --port 8765</code><br />
+        2. 车端：<code>python3 rover_x5/rover_api.py --driver app --tracker badge_color</code><br />
+        3. 松果：<code>bash pineacam/apply_jarvis_o5.sh &lt;Mac_IP&gt; builtin:zh-male-deep</code>
+      </div>
+    </div>
+  </div>
+
+  <script src="./assets/js/rover-neural-core.js"></script>
+  <script src="./assets/js/tokenpay-client.js"></script>
+  <script>
+    (function () {
+      const core = new JarvisBountyCore(document.getElementById('coreCanvas'));
+      const tp = new TokenPayClient();
+      const $ = (id) => document.getElementById(id);
+
+      const state = {
+        bridgeUrl: localStorage.getItem('jarvis_bridge_url') || (location.port === '8765' ? location.origin : 'http://127.0.0.1:8765'),
+        bridgeOnline: false,
+        targetClass: 'person',
+        targetNote: '',
+        persona: 'classic',
+        photoDataUrl: '',
+        voiceEnabled: true,
+        lastDossier: null,
+        lastSpokenSeq: 0,
+        lastRoverState: 'idle',
+        fpvActive: false,
+        fpvBusy: false,
+        fpvLastBlobUrl: '',
+        maxVx: 0.60,
+        maxVz: 1.60,
+        slowGear: false,
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = $('toastBox');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
+      }
+
+      function speak(text) {
+        if (!text) return;
+        $('jarvisQuote').textContent = text;
+        if (!state.voiceEnabled || !('speechSynthesis' in window)) return;
+        try {
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = 'zh-CN'; u.rate = 1.06; u.pitch = 0.85;
+          window.speechSynthesis.speak(u);
+        } catch (_) {}
+      }
+
+      function refreshWalletUI() {
+        $('stCalls').textContent = String(tp.stats.calls);
+        $('stPaid').textContent = window.formatTokenPayYuan(tp.stats.paidMicro);
+        $('stSaved').textContent = window.formatTokenPayYuan(tp.stats.savedMicro);
+        $('stTotalTokens').textContent = String(tp.stats.totalTokens);
+        $('inputAppUrl').value = tp.appUrl;
+        $('inputBridgeUrl').value = state.bridgeUrl;
+        const ch = tp.getChannelInfo();
+        const chEl = $('tpChannelStatus');
+        if (chEl) chEl.textContent = ch.label;
+        const oauthBar = $('tpOAuthBar');
+        if (oauthBar) oauthBar.style.display = ch.mode === 'hosted' ? 'none' : 'flex';
+        const btnLogout = $('btnOAuthLogout');
+        if (btnLogout) btnLogout.style.display = (ch.mode === 'bridge_oauth' || ch.mode === 'memory_oauth') ? '' : 'none';
+        const btnLogin = $('btnOAuthLogin');
+        if (btnLogin) btnLogin.textContent = ch.ready ? '重新连接 TokenPay 钱包 (PKCE)' : '连接我的 TokenPay 钱包 (OAuth PKCE)';
+      }
+
+      function showRecoveryPanel(recoveryAction, targetName, fallbackMsg) {
+        pendingRetryTarget = targetName || $('inputTargetName').value.trim();
+        const banner = $('tpRetryBanner');
+        const msgEl = $('tpRecoveryMsg');
+        const btnTopup = $('btnGoRecharge');
+        const btnReauth = $('btnRecoveryReauth');
+        const btnRetry = $('btnRetryAfterTopup');
+
+        if (recoveryAction === 'top_up_balance') {
+          msgEl.textContent = 'TokenDance 返回 top_up_balance：账户余额不足（当前授权密钥仍有效）。请充值后一键自动续跑原任务：';
+          btnTopup.style.display = '';
+          btnReauth.style.display = 'none';
+          btnRetry.style.display = '';
+        } else if (recoveryAction === 'reauthorize_api_key') {
+          msgEl.textContent = 'TokenDance 返回 reauthorize_api_key：当前密钥缺失、已禁用、过期或总额度已耗尽，请重新发起 PKCE OAuth 授权：';
+          btnTopup.style.display = 'none';
+          btnReauth.style.display = '';
+          btnRetry.style.display = 'none';
+        } else if (recoveryAction === 'api_key_quota') {
+          msgEl.textContent = 'TokenDance 返回 api_key_quota：本周期（日/周/月）消费限额已用完。可等待周期重置，或重新 OAuth 授权提高限额：';
+          btnTopup.style.display = 'none';
+          btnReauth.style.display = '';
+          btnRetry.style.display = '';
+        } else {
+          msgEl.textContent = fallbackMsg || '请检查 TokenDance 授权或余额后重试。';
+          btnTopup.style.display = '';
+          btnReauth.style.display = '';
+          btnRetry.style.display = '';
+        }
+        refreshWalletUI();
+        banner.style.display = 'block';
+        $('modalWallet').classList.add('open');
+      }
+
+      // 探测本地 3D 路演入口（不把根路径 /pitch/ 写死在静态 HTML 中，确保 TokenDance 静态托管零告警）
+      (function probePitch() {
+        const h = location.hostname || '';
+        if (h === 'localhost' || h === '127.0.0.1' || h.startsWith('192.168.') || h.startsWith('172.')) {
+          const pitchUrl = new URL('./pitch/', location.href).href;
+          fetch(pitchUrl, { method: 'GET' }).then((r) => {
+            if (r.ok) {
+              $('btnOpenPitch').href = pitchUrl;
+              $('btnOpenPitch').style.display = '';
+            }
+          }).catch(() => {});
+        }
+      })();
+
+      // 顶栏三机位空间镜头切换 + 纯享视野
+      document.querySelectorAll('[data-cam]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-cam]').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          core.setCameraView(btn.dataset.cam);
+        });
+      });
+      $('btnImmersive').addEventListener('click', () => {
+        const on = document.body.classList.toggle('immersive');
+        $('btnImmersive').classList.toggle('active', on);
+      });
+
+      function renderRoverUI(rover) {
+        if (!rover) return;
+        const st = rover.state || 'idle';
+        const banner = $('roverStateBanner');
+        banner.className = 'state-strip ' + (st === 'searching' ? 'searching' : (st === 'locked' || st === 'approaching') ? 'locked' : st === 'arrived' ? 'arrived' : '');
+        const labelMap = {
+          idle: '系统待命 · 准备部署',
+          searching: `全向扫描「${rover.target_name || '目标'}」`,
+          locked: `视觉锁定「${rover.target_name || '目标'}」`,
+          approaching: `闭环逼近「${rover.target_name || '目标'}」`,
+          arrived: `已抵达「${rover.target_name || '目标'}」身前`,
+          stopped: '紧急制动 · 电机锁定',
+        };
+        $('roverStateText').textContent = labelMap[st] || st;
+        $('roverMotorCmd').textContent = rover.motor_cmd || 'IDLE';
+
+        const modeRaw = String(rover.driver_mode || '').toUpperCase();
+        $('roverProtoTag').textContent = modeRaw === 'ROS' ? 'C30D · ROS' : modeRaw === 'APP' ? 'C30D · UART' : 'RDK-X5 · C30D';
+
+        const batt = typeof rover.battery_v === 'number' && rover.battery_v > 0 ? rover.battery_v : 12.4;
+        $('mBattery').textContent = batt.toFixed(1) + 'V';
+        const lowBatt = Boolean(rover.low_battery) || batt < 10.5;
+        $('battCard').classList.toggle('warn', lowBatt);
+        $('battWarnTag').textContent = lowBatt ? 'LOW BATT' : 'NOMINAL';
+
+        const wl = Math.round(Number(rover.wheel_left_mms) || 0);
+        const wr = Math.round(Number(rover.wheel_right_mms) || 0);
+        $('mEncoder').textContent = `${wl} / ${wr}`;
+        $('mConfidence').textContent = `LOCK ${Math.round((rover.confidence || 0) * 100)}%`;
+
+        const bearing = Math.round(Number(rover.bearing_deg) || 0);
+        const pitch = Math.round(Number(rover.pitch_deg) || 0);
+        const roll = Math.round(Number(rover.roll_deg) || 0);
+        const dist = rover.distance_m ? Number(rover.distance_m) : 3.2;
+        $('mBearing').textContent = `${bearing}°`;
+        $('mImuPR').textContent = `P ${pitch}° · R ${roll}°`;
+        $('mDistance').textContent = rover.distance_m ? `${dist.toFixed(2)} m` : '-- m';
+
+        core.setTelemetry({ wheelLeftMms: wl, wheelRightMms: wr, bearingDeg: bearing, distanceM: dist, imu: { pitch, roll } });
+
+        if (st !== state.lastRoverState) {
+          core.setRoverState(st, bearing);
+          if (st === 'arrived' && state.lastDossier?.arrival_speech) speak(state.lastDossier.arrival_speech);
+          state.lastRoverState = st;
+        }
+      }
+
+      async function bridgeCall(path, payload) {
+        const res = await fetch(state.bridgeUrl.replace(/\/$/, '') + path, {
+          method: payload ? 'POST' : 'GET',
+          headers: payload ? { 'Content-Type': 'application/json' } : undefined,
+          body: payload ? JSON.stringify(payload) : undefined,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      }
+
+      let simTimer = null;
+      function runSmoothSim(targetName) {
+        if (simTimer) clearInterval(simTimer);
+        const t0 = Date.now();
+        simTimer = setInterval(() => {
+          const s = (Date.now() - t0) / 1000;
+          if (s < 3.0) {
+            renderRoverUI({ state: 'searching', target_name: targetName, battery_v: 12.4, wheel_left_mms: 180, wheel_right_mms: -175, confidence: 0.25 + s * 0.14, bearing_deg: Math.round(Math.sin(s * 2.3) * 48), distance_m: 3.2 - s * 0.15, motor_cmd: 'SCAN' });
+          } else if (s < 5.2) {
+            renderRoverUI({ state: 'locked', target_name: targetName, battery_v: 12.4, wheel_left_mms: 265, wheel_right_mms: 260, confidence: 0.89, bearing_deg: 5, distance_m: 1.75 - (s - 3.0) * 0.35, motor_cmd: 'LOCK' });
+          } else if (s < 7.2) {
+            renderRoverUI({ state: 'approaching', target_name: targetName, battery_v: 12.3, wheel_left_mms: 220, wheel_right_mms: 220, confidence: 0.95, bearing_deg: 1, distance_m: Math.max(0.45, 0.98 - (s - 5.2) * 0.26), motor_cmd: 'APPROACH' });
+          } else {
+            renderRoverUI({ state: 'arrived', target_name: targetName, battery_v: 12.4, wheel_left_mms: 0, wheel_right_mms: 0, confidence: 0.98, bearing_deg: 0, distance_m: 0.45, motor_cmd: 'HOLD' });
+            clearInterval(simTimer);
+          }
+        }, 320);
+      }
+
+      async function pollBridge() {
+        try {
+          const data = await bridgeCall('/api/state');
+          state.bridgeOnline = true;
+          tp.setBridgeContext(state.bridgeUrl, true);
+          renderRoverUI(data.rover);
+          if (data.core && data.events && data.events.length) {
+            const latest = data.events[data.events.length - 1];
+            if (latest.seq > state.lastSpokenSeq) {
+              state.lastSpokenSeq = latest.seq;
+              if (latest.source === 'PINEACAM') {
+                core.setSpectrum(data.core.spectrum);
+                core.setExpand(data.core.expand);
+                speak(data.core.voice_line || latest.message);
+              }
+            }
+          }
+          if (!$('inputX5Url').matches(':focus') && data.x5_url) $('inputX5Url').value = data.x5_url;
+          if ($('camDetails').open && !state.fpvActive) {
+            fetchSingleFpvFrame();
+          }
+        } catch (_) {
+          state.bridgeOnline = false;
+          tp.setBridgeContext(state.bridgeUrl, false);
+        }
+      }
+      setInterval(pollBridge, 700);
+      pollBridge();
+
+      // ===== 松果内存盘 FPV 前视实时流 + 3D 车头全息屏同步引擎 =====
+      let fpvTimer = null;
+      let fpvErrorStreak = 0;
+
+      function updateFpvUiState(live, badgeText) {
+        const btn = $('btnToggleFpv');
+        if (btn) {
+          btn.classList.toggle('live', live);
+          btn.textContent = live ? '关闭 FPV · 释放给 O5' : '开启松果 FPV → 3D 投屏';
+        }
+        if (badgeText) {
+          $('fpvSourceBadge').textContent = badgeText;
+          $('camStatusTag').textContent = badgeText;
+        }
+      }
+
+      async function fetchSingleFpvFrame() {
+        if (state.fpvBusy || !state.bridgeOnline) return;
+        state.fpvBusy = true;
+        try {
+          const url = `${state.bridgeUrl.replace(/\/$/, '')}/api/fpv/frame.jpg?t=${Date.now()}`;
+          const resp = await fetch(url, { cache: 'no-store' });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const srcHdr = (resp.headers.get('X-FPV-Source') || 'rover').toLowerCase();
+          const blob = await resp.blob();
+          const objUrl = URL.createObjectURL(blob);
+          const probe = new Image();
+          await new Promise((resolve, reject) => {
+            probe.onload = resolve;
+            probe.onerror = reject;
+            probe.src = objUrl;
+          });
+          const img = $('roverCamImg');
+          img.src = objUrl;
+          img.style.display = 'block';
+          $('camPlaceholder').style.display = 'none';
+          if (state.fpvLastBlobUrl) URL.revokeObjectURL(state.fpvLastBlobUrl);
+          state.fpvLastBlobUrl = objUrl;
+
+          const label = srcHdr === 'pineacam' ? 'PINEACAM FPV' : 'X5 OPTICS';
+          $('fpvSourceBadge').textContent = label;
+          $('camStatusTag').textContent = label;
+          core.updateFpvFrame(probe, label);
+          fpvErrorStreak = 0;
+        } catch (_) {
+          fpvErrorStreak += 1;
+        } finally {
+          state.fpvBusy = false;
+        }
+      }
+
+      function scheduleFpvLoop() {
+        clearTimeout(fpvTimer);
+        if (!state.fpvActive) return;
+        fpvTimer = setTimeout(async () => {
+          await fetchSingleFpvFrame();
+          if (state.fpvActive) scheduleFpvLoop();
+        }, fpvErrorStreak > 2 ? 450 : 125);
+      }
+
+      async function setFpvMode(enable) {
+        if (enable) {
+          $('camDetails').open = true;
+          updateFpvUiState(true, 'CONNECTING');
+          if (state.bridgeOnline) {
+            try {
+              const resp = await fetch(`${state.bridgeUrl.replace(/\/$/, '')}/api/fpv/start`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ fps: 10, width: 480, height: 320, quality: 62 }),
+              });
+              const data = await resp.json().catch(() => ({}));
+              if (resp.status === 409) {
+                showToast('O5 语音助手正占用松果镜头，已切车头备路 3D 投屏');
+                updateFpvUiState(true, 'X5 FALLBACK');
+              } else if (!resp.ok || !data.ok) {
+                showToast(data.error || '松果暂不可达，已切车头实况 3D 投屏');
+                updateFpvUiState(true, 'X5 FALLBACK');
+              } else {
+                showToast('松果内存盘 FPV 已启动 · 同步投屏至 3D 车头全息窗');
+                updateFpvUiState(true, 'PINEACAM FPV');
+              }
+            } catch (_) {
+              showToast('已开启 3D 车头全息投屏（备路模式）');
+              updateFpvUiState(true, 'X5 FALLBACK');
+            }
+          } else {
+            showToast('中枢未连接，3D 投屏已待命');
+            updateFpvUiState(true, 'DEMO STANDBY');
+          }
+          state.fpvActive = true;
+          core.setFpvActive(true);
+          fpvErrorStreak = 0;
+          await fetchSingleFpvFrame();
+          scheduleFpvLoop();
+        } else {
+          state.fpvActive = false;
+          clearTimeout(fpvTimer);
+          core.setFpvActive(false);
+          updateFpvUiState(false, 'STANDBY');
+          if (state.bridgeOnline) {
+            fetch(`${state.bridgeUrl.replace(/\/$/, '')}/api/fpv/stop`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: '{}',
+            }).catch(() => {});
+          }
+          showToast('已关闭松果 FPV 并释放摄像头给 O5 语音助手');
+        }
+      }
+
+      $('btnToggleFpv').addEventListener('click', () => setFpvMode(!state.fpvActive));
+      $('camDetails').addEventListener('toggle', () => {
+        if ($('camDetails').open && !state.fpvActive && state.bridgeOnline) {
+          fetchSingleFpvFrame();
+        }
+      });
+
+      // 启动探测：若板子已开 FPV，自动点亮 3D 全息窗
+      setTimeout(async () => {
+        if (!state.bridgeOnline) return;
+        try {
+          const st = await bridgeCall('/api/fpv/status');
+          if (st && st.fpv_running && !state.fpvActive) {
+            state.fpvActive = true;
+            core.setFpvActive(true);
+            updateFpvUiState(true, 'PINEACAM FPV');
+            scheduleFpvLoop();
+          }
+        } catch (_) {}
+      }, 1100);
+
+      function setVisionReadout(text, metaTag, clsName) {
+        const el = $('visionAutoText');
+        el.textContent = text;
+        el.className = 'vision-auto-text' + (clsName ? ' ' + clsName : '');
+        if (metaTag) $('visionMetaTag').textContent = metaTag;
+      }
+
+      document.querySelectorAll('.dir-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.dir-item').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          $('inputTargetName').value = btn.dataset.name;
+          state.targetClass = btn.dataset.cls || 'person';
+          state.targetNote = '';
+          setVisionReadout(`已选定目标代称「${btn.dataset.name}」，点击「松果直拍识图」或上传照片自动提取视觉特征。`, 'READY', '');
+        });
+      });
+
+      document.querySelectorAll('#personaRow button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#personaRow button').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          state.persona = btn.dataset.persona;
+        });
+      });
+
+      async function runPineacamDescribeUploaded(dataUrl, targetName) {
+        if (!state.bridgeOnline) return;
+        setVisionReadout('正在交由松果 MiniCPM-V 自动识别视觉特征…', 'ANALYZING', 'loading');
+        try {
+          const res = await bridgeCall('/api/pineacam/describe_photo', { target_name: targetName, image_base64: dataUrl });
+          if (res && res.ok) {
+            state.targetNote = res.visual_signature || '';
+            if (res.target_class) state.targetClass = res.target_class;
+            const badgeTag = (res.badge_preset && res.badge_preset !== 'none') ? ` · ${res.badge_preset.toUpperCase()}` : '';
+            const modelTag = String(res.model || 'MiniCPM-V').replace('MiniCPM-V-', 'V-');
+            setVisionReadout(state.targetNote, `${modelTag} · ${res.elapsed_ms || 0}ms${badgeTag}`, '');
+            $('dSignature').textContent = state.targetNote;
+            showToast(`松果已自动识别：${state.targetNote.slice(0, 18)}`);
+          } else {
+            setVisionReadout(res?.error || '松果识图未返回结果，可直接启动追踪。', 'FALLBACK', 'err');
+          }
+        } catch (err) {
+          setVisionReadout(err?.message || '松果视觉服务暂不可达，已保留参考照。', 'OFFLINE', 'err');
+        }
+      }
+
+      $('btnPineacamSnap').addEventListener('click', async () => {
+        const btn = $('btnPineacamSnap');
+        const targetName = ($('inputTargetName').value || 'T-01').trim();
+        btn.disabled = true;
+        btn.textContent = '松果抓拍并调用 MiniCPM-V…';
+        setVisionReadout('正在唤醒松果摄像头抓拍目标并提取视觉特征…', 'CAPTURING', 'loading');
+        try {
+          const resp = await fetch(state.bridgeUrl.replace(/\/$/, '') + '/api/pineacam/capture_describe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ target_name: targetName }),
+          });
+          const res = await resp.json().catch(() => ({}));
+          if (!resp.ok || !res.ok) {
+            throw new Error(res.error || `HTTP ${resp.status}`);
+          }
+          if (res.image_base64) {
+            state.photoDataUrl = res.image_base64;
+            const img = $('targetPhotoImg');
+            img.src = state.photoDataUrl;
+            img.style.display = 'block';
+            $('photoHint').textContent = 'PINEACAM LOCKED · 重拍/更换';
+            $('photoSub').style.display = 'none';
+          }
+          state.targetNote = res.visual_signature || '';
+          if (res.target_class) state.targetClass = res.target_class;
+          const badgeTag = (res.badge_preset && res.badge_preset !== 'none') ? ` · ${res.badge_preset.toUpperCase()}` : '';
+          setVisionReadout(state.targetNote, `${res.model || 'MINICPM-V'} · ${res.elapsed_ms || 0}ms${badgeTag}`, '');
+          $('dSignature').textContent = state.targetNote;
+          showToast(`松果直拍识图完成 (${res.elapsed_ms || 0}ms)`);
+          speak(`已拍下${targetName}，特征识别完成。`);
+        } catch (err) {
+          setVisionReadout(err?.message || '拍照识图失败', 'BUSY/ERR', 'err');
+          showToast(err?.message || '松果拍照识图失败');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '松果直拍识图 · MiniCPM-V';
+        }
+      });
+
+      $('photoInput').addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          state.photoDataUrl = String(reader.result || '');
+          const img = $('targetPhotoImg');
+          img.src = state.photoDataUrl; img.style.display = 'block';
+          $('photoHint').textContent = 'OPTICS LOCKED · 点击更换';
+          $('photoSub').style.display = 'none';
+          showToast('目标视觉参考照已载入');
+          const tName = $('inputTargetName').value.trim();
+          if (state.bridgeOnline) {
+            bridgeCall('/api/bounty/photo', { target_name: tName, image_base64: state.photoDataUrl }).catch(() => {});
+            runPineacamDescribeUploaded(state.photoDataUrl, tName);
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+
+      let pendingRetryTarget = '';
+      async function dispatchMission(customTarget) {
+        const targetName = (customTarget || $('inputTargetName').value || 'T-01 · 主办方').trim();
+        const targetNote = (state.targetNote || '').trim();
+        const btn = $('btnDispatchBounty');
+        btn.disabled = true;
+        $('launchText').textContent = '正在同步空间追踪协议…';
+        core.setRoverState('searching', -32);
+
+        try {
+          const { dossier, billing } = await tp.generateBountyDossier({
+            targetName, targetClass: state.targetClass, targetNote, persona: state.persona, hasPhoto: Boolean(state.photoDataUrl),
+          });
+          pendingRetryTarget = '';
+          $('tpRetryBanner').style.display = 'none';
+          state.lastDossier = dossier;
+          $('dCodename').textContent = dossier.codename;
+          $('dThreat').textContent = dossier.threat_level;
+          $('dSignature').textContent = dossier.visual_signature;
+          $('dPlan').textContent = dossier.tactical_plan;
+          $('dSpeech').textContent = `“${dossier.arrival_speech}”`;
+          $('dBillingCost').innerHTML = `TOKENPAY · <b>${billing.paidText}</b> <span style="opacity:.5;text-decoration:line-through;margin-left:4px;">${billing.refText}</span>`;
+          $('dBillingBadge').textContent = billing.discountLabel;
+          refreshWalletUI();
+
+          speak(`${dossier.codename}已激活，战车开始搜寻${targetName}。`);
+
+          if (state.bridgeOnline) {
+            await bridgeCall('/api/bounty/dispatch', { action: 'find', target_name: targetName, target_class: state.targetClass, target_note: targetNote });
+          } else {
+            runSmoothSim(targetName);
+          }
+          if (window.innerWidth <= 1120) switchMob('right');
+        } catch (err) {
+          if (err && err.recoveryAction) {
+            showRecoveryPanel(err.recoveryAction, targetName, err.message);
+            showToast(err.recoveryAction === 'top_up_balance' ? '余额不足，请充值后自动重试' : '请按提示恢复 TokenDance 授权');
+          } else {
+            showToast(err && err.code === 'cancelled' ? '已取消本次 TokenPay 授权' : (err?.message || '任务调度未完成'));
+          }
+          core.setRoverState('idle', 0);
+        } finally {
+          btn.disabled = false;
+          $('launchText').textContent = '启动空间实体追踪';
+        }
+      }
+      $('btnDispatchBounty').addEventListener('click', () => dispatchMission());
+
+      $('btnSimulateLock').addEventListener('click', async () => {
+        const name = $('inputTargetName').value.trim() || 'HackFlows 主办方';
+        core.setRoverState('arrived', 0);
+        const line = state.lastDossier?.arrival_speech || `目标${name}已锁定，空间交付完成。`;
+        speak(line);
+        if (state.bridgeOnline) {
+          await bridgeCall('/o5/target_locked', { target_name: name, note: line }).catch(() => {});
+        } else {
+          if (simTimer) clearInterval(simTimer);
+          renderRoverUI({ state: 'arrived', target_name: name, battery_v: 12.4, wheel_left_mms: 0, wheel_right_mms: 0, confidence: 0.99, bearing_deg: 0, distance_m: 0.45, motor_cmd: 'HOLD' });
+        }
+      });
+
+      const spectra = ['amber', 'cyan', 'crimson'];
+      let spIdx = 0;
+      $('btnCycleSpectrum').addEventListener('click', () => {
+        spIdx = (spIdx + 1) % spectra.length;
+        core.setSpectrum(spectra[spIdx]);
+        core.triggerBurst();
+      });
+
+      async function emergencyStop() {
+        if (simTimer) clearInterval(simTimer);
+        releaseJoystick(false);
+        core.setRoverState('stopped', 0);
+        speak('战车已执行紧急制动。');
+        if (state.bridgeOnline) {
+          await bridgeCall('/api/rover/stop', {}).catch(() => {});
+        } else {
+          renderRoverUI({ state: 'stopped', target_name: $('inputTargetName').value, battery_v: 12.4, wheel_left_mms: 0, wheel_right_mms: 0, confidence: 0, bearing_deg: 0, distance_m: 3.2, motor_cmd: 'STOP' });
+        }
+      }
+      $('btnEmergencyStop').addEventListener('click', emergencyStop);
+      $('btnJoyHalt').addEventListener('click', emergencyStop);
+
+      // ===== 虚拟比例手柄 + 物理 USB/蓝牙手柄 + WASD 统一比例动力引擎 =====
+      const joyPad = $('joyPad');
+      const joyKnob = $('joyKnob');
+      const joyVecLine = $('joyVecLine');
+      const JOY_MAX_R = 30;
+      const JOY_DEADZONE = 0.08;
+      const joyState = { pointerId: null, vx: 0, vz: 0, nx: 0, ny: 0, active: false, hbTimer: null, lastSentAt: 0 };
+
+      function renderJoystickUI(nx, ny, vx, vz, active) {
+        const px = nx * JOY_MAX_R;
+        const py = ny * JOY_MAX_R;
+        joyKnob.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
+        joyVecLine.setAttribute('x2', (43 + px).toFixed(1));
+        joyVecLine.setAttribute('y2', (43 + py).toFixed(1));
+        joyPad.classList.toggle('active', active);
+
+        const mag = Math.min(1, Math.hypot(nx, ny));
+        const pct = active ? Math.round(mag * 100) : 0;
+        $('joyThrottleVal').textContent = `${pct}%`;
+        $('joyThrottleBar').style.width = `${pct}%`;
+        $('joyVxVal').textContent = `${vx >= 0 ? '+' : ''}${vx.toFixed(2)} m/s`;
+        $('joyVzVal').textContent = `${vz >= 0 ? '+' : ''}${vz.toFixed(2)} r/s`;
+      }
+
+      function pushJoystickToBridge(forceNow) {
+        if (!state.bridgeOnline) return;
+        const now = performance.now();
+        if (!forceNow && now - joyState.lastSentAt < 95) return;
+        joyState.lastSentAt = now;
+        const payload = joyState.active
+          ? { cmd: 'joystick', vx_mps: Number(joyState.vx.toFixed(3)), vz_rads: Number(joyState.vz.toFixed(3)), duration_ms: 340 }
+          : { cmd: 'stop', vx_mps: 0, vz_rads: 0, duration_ms: 200 };
+        bridgeCall('/api/rover/manual', payload).catch(() => {});
+      }
+
+      function applyJoystickNormalized(rawNx, rawNy) {
+        let len = Math.hypot(rawNx, rawNy);
+        let nx = rawNx, ny = rawNy;
+        if (len > 1) { nx /= len; ny /= len; len = 1; }
+        if (len < JOY_DEADZONE) {
+          if (joyState.active) releaseJoystick(true);
+          else renderJoystickUI(0, 0, 0, 0, false);
+          return;
+        }
+        const scaled = (len - JOY_DEADZONE) / (1 - JOY_DEADZONE);
+        const effNx = (nx / len) * scaled;
+        const effNy = (ny / len) * scaled;
+        // 向上推 (-ny) = 前进 (+vx)，向左推 (-nx) = 左转 (+vz)
+        const vx = -effNy * state.maxVx;
+        const vz = -effNx * state.maxVz;
+        joyState.nx = nx; joyState.ny = ny;
+        joyState.vx = vx; joyState.vz = vz;
+        joyState.active = true;
+
+        renderJoystickUI(nx, ny, vx, vz, true);
+        core.applyJoystickVector(vx, vz);
+        const wl = Math.round((vx - vz * 0.0875) * 1000);
+        const wr = Math.round((vx + vz * 0.0875) * 1000);
+        $('mEncoder').textContent = `${wl} / ${wr}`;
+        $('roverMotorCmd').textContent = `JOY ${Math.round(scaled * 100)}%`;
+
+        pushJoystickToBridge(false);
+        if (!joyState.hbTimer) {
+          joyState.hbTimer = setInterval(() => {
+            if (joyState.active) {
+              core.applyJoystickVector(joyState.vx, joyState.vz);
+              pushJoystickToBridge(true);
+            }
+          }, 110);
+        }
+      }
+
+      function releaseJoystick(sendStop) {
+        const wasActive = joyState.active;
+        joyState.pointerId = null;
+        joyState.nx = 0; joyState.ny = 0;
+        joyState.vx = 0; joyState.vz = 0;
+        joyState.active = false;
+        if (joyState.hbTimer) { clearInterval(joyState.hbTimer); joyState.hbTimer = null; }
+        renderJoystickUI(0, 0, 0, 0, false);
+        core.applyJoystickVector(0, 0);
+        if (wasActive) {
+          $('mEncoder').textContent = '0 / 0';
+          $('roverMotorCmd').textContent = 'HOLD';
+        }
+        if (sendStop && wasActive) pushJoystickToBridge(true);
+      }
+
+      function joyPointFromEvent(e) {
+        const rect = joyPad.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        return [(e.clientX - cx) / JOY_MAX_R, (e.clientY - cy) / JOY_MAX_R];
+      }
+
+      joyPad.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        joyState.pointerId = e.pointerId;
+        try { joyPad.setPointerCapture(e.pointerId); } catch (_) {}
+        const [nx, ny] = joyPointFromEvent(e);
+        applyJoystickNormalized(nx, ny);
+      });
+      joyPad.addEventListener('pointermove', (e) => {
+        if (joyState.pointerId !== e.pointerId) return;
+        const [nx, ny] = joyPointFromEvent(e);
+        applyJoystickNormalized(nx, ny);
+      });
+      const endJoyPointer = (e) => {
+        if (joyState.pointerId !== null && (!e || joyState.pointerId === e.pointerId)) {
+          releaseJoystick(true);
+        }
+      };
+      joyPad.addEventListener('pointerup', endJoyPointer);
+      joyPad.addEventListener('pointercancel', endJoyPointer);
+      joyPad.addEventListener('lostpointercapture', endJoyPointer);
+
+      $('btnSpeedGear').addEventListener('click', () => {
+        state.slowGear = !state.slowGear;
+        state.maxVx = state.slowGear ? 0.30 : 0.60;
+        state.maxVz = state.slowGear ? 1.00 : 1.60;
+        $('btnSpeedGear').textContent = state.slowGear ? 'SLOW 0.3m/s' : 'STD 0.6m/s';
+        showToast(state.slowGear ? '已切换室内精调慢速档（0.30 m/s）' : '已切换标准巡航档（0.60 m/s）');
+      });
+
+      // WASD 键盘同步驱动虚拟摇杆 + Space 急停
+      const heldKeys = new Set();
+      function syncKeyboardJoy() {
+        if (joyState.pointerId !== null) return;
+        const nx = (heldKeys.has('d') ? 1 : 0) - (heldKeys.has('a') ? 1 : 0);
+        const ny = (heldKeys.has('s') ? 1 : 0) - (heldKeys.has('w') ? 1 : 0);
+        if (nx === 0 && ny === 0) {
+          if (joyState.active) releaseJoystick(true);
+        } else {
+          applyJoystickNormalized(nx * 0.85, ny * 0.85);
+        }
+      }
+      window.addEventListener('keydown', (e) => {
+        const tag = (document.activeElement?.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        if (document.querySelector('.modal-mask.open')) return;
+        const k = e.key.toLowerCase();
+        if (k === ' ') { e.preventDefault(); heldKeys.clear(); return emergencyStop(); }
+        if (k === 'w' || k === 'a' || k === 's' || k === 'd') {
+          e.preventDefault();
+          heldKeys.add(k);
+          syncKeyboardJoy();
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.toLowerCase();
+        if (heldKeys.delete(k)) syncKeyboardJoy();
+      });
+      window.addEventListener('blur', () => {
+        if (heldKeys.size) { heldKeys.clear(); releaseJoystick(true); }
+      });
+
+      // 原生 USB / 蓝牙实体手柄支持（Xbox / PS / Switch Pro）
+      let gamepadConnected = false;
+      let gamepadWasDriving = false;
+      window.addEventListener('gamepadconnected', (e) => {
+        gamepadConnected = true;
+        $('gamepadBadge').textContent = 'GAMEPAD LIVE';
+        $('gamepadBadge').classList.add('live');
+        showToast(`已接入物理手柄：${(e.gamepad?.id || 'Controller').slice(0, 22)}`);
+      });
+      window.addEventListener('gamepaddisconnected', () => {
+        gamepadConnected = false;
+        $('gamepadBadge').textContent = '拖拽 / WASD / 手柄';
+        $('gamepadBadge').classList.remove('live');
+        if (gamepadWasDriving) { gamepadWasDriving = false; releaseJoystick(true); }
+      });
+      (function pollGamepadLoop() {
+        if (gamepadConnected && navigator.getGamepads && joyState.pointerId === null && heldKeys.size === 0) {
+          const pads = navigator.getGamepads();
+          const gp = Array.from(pads || []).find(Boolean);
+          if (gp) {
+            const ax = Number(gp.axes?.[0] || 0);
+            const ay = Number(gp.axes?.[1] || 0);
+            if (gp.buttons?.[1]?.pressed) {
+              emergencyStop();
+              gamepadWasDriving = false;
+            } else if (Math.hypot(ax, ay) > 0.12) {
+              gamepadWasDriving = true;
+              applyJoystickNormalized(ax, ay);
+            } else if (gamepadWasDriving) {
+              gamepadWasDriving = false;
+              releaseJoystick(true);
+            }
+          }
+        }
+        requestAnimationFrame(pollGamepadLoop);
+      })();
+
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      let rec = null;
+      $('btnMic').addEventListener('click', () => {
+        if (!SpeechRec) return showToast('可使用车顶松果 CAM 或文本输入下达空间指令');
+        if (rec) { try { rec.stop(); } catch (_) {} rec = null; $('btnMic').classList.remove('listening'); return; }
+        rec = new SpeechRec(); rec.lang = 'zh-CN'; rec.interimResults = false;
+        $('btnMic').classList.add('listening');
+        showToast('正在聆听空间指令…');
+        rec.onresult = (ev) => {
+          const text = ev.results?.[0]?.[0]?.transcript || '';
+          if (text) { $('cmdInput').value = text; $('cmdForm').dispatchEvent(new Event('submit', { cancelable: true })); }
+        };
+        rec.onend = () => { rec = null; $('btnMic').classList.remove('listening'); };
+        rec.onerror = () => { rec = null; $('btnMic').classList.remove('listening'); };
+        rec.start();
+      });
+
+      $('cmdForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const q = $('cmdInput').value.trim();
+        if (!q) return;
+        $('cmdInput').value = '';
+        if (/^(?:停|刹|急停|stop)[!！。]?$/i.test(q)) return emergencyStop();
+        if (/俯冲|沙盘|全景/.test(q)) { core.setCameraView('overwatch'); speak('已切换至空间俯冲机位。'); return; }
+        if (/追击|跟随|第一视角/.test(q)) { core.setCameraView('chase'); speak('已切换至贴地追击机位。'); return; }
+        if (/主核|复位/.test(q)) { core.setCameraView('core'); speak('已回归意识主核机位。'); return; }
+        if (/红|赤金/.test(q)) { core.setSpectrum('crimson'); core.setExpand(0.85); speak('已切换至高能赤金光谱。'); return; }
+        if (/青|蓝/.test(q)) { core.setSpectrum('cyan'); core.setExpand(0.7); speak('已切换至冰青推演光谱。'); return; }
+        const m = q.match(/(?:找|寻找|锁定|追击|追踪)(.+)/);
+        if (m) {
+          const target = m[1].replace(/[吧呀呢！!。]/g, '').trim() || q;
+          $('inputTargetName').value = target;
+          return dispatchMission(target);
+        }
+        // 其他任意自然语言直接走 TokenPay 实时付费对话（真实归因 + 实时扣费计数！）
+        $('jarvisQuote').textContent = '小猫 MOSS思考中（TokenPay 实时结算）…';
+        core.triggerBurst();
+        try {
+          const { reply, billing, mode } = await tp.chatWithJarvis(q, { persona: state.persona });
+          refreshWalletUI();
+          $('dBillingCost').innerHTML = `TOKENPAY · <b>${billing.paidText}</b> <span style="opacity:.5;text-decoration:line-through;margin-left:4px;">${billing.refText}</span>`;
+          $('dBillingBadge').textContent = billing.discountLabel;
+          speak(reply);
+          if (mode !== 'local') showToast(`TokenPay 实扣 ${billing.paidText} · ${billing.tokens} tokens`);
+        } catch (err) {
+          if (err && err.recoveryAction) {
+            showRecoveryPanel(err.recoveryAction, '', err.message);
+          } else {
+            showToast(err?.message || '对话请求失败');
+            $('jarvisQuote').textContent = err?.message || '对话请求失败';
+          }
+        }
+      });
+
+      $('btnExportCard').addEventListener('click', () => {
+        const cvs = document.createElement('canvas');
+        cvs.width = 960; cvs.height = 540;
+        const ctx = cvs.getContext('2d');
+        const g = ctx.createLinearGradient(0, 0, 960, 540);
+        g.addColorStop(0, '#03050a'); g.addColorStop(1, '#120d05');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 960, 540);
+        ctx.strokeStyle = 'rgba(255, 190, 85, 0.52)'; ctx.lineWidth = 2;
+        ctx.strokeRect(24, 24, 912, 492);
+        ctx.fillStyle = '#ffbe55'; ctx.font = '700 15px monospace';
+        ctx.fillText('小猫 MOSS // EMBODIED SPATIAL OS  ·  TACTICAL MISSION CARD', 54, 72);
+        ctx.fillStyle = '#ffffff'; ctx.font = '900 34px "PingFang SC", sans-serif';
+        ctx.fillText($('dCodename').textContent, 54, 130);
+        ctx.fillStyle = '#38e2ff'; ctx.font = '700 21px "PingFang SC", sans-serif';
+        ctx.fillText(`TARGET // ${$('inputTargetName').value}`, 54, 180);
+        const wrap = (txt, x, y, maxW, lh) => {
+          let line = '';
+          for (const ch of txt) {
+            if (ctx.measureText(line + ch).width > maxW) { ctx.fillText(line, x, y); line = ch; y += lh; }
+            else line += ch;
+          }
+          if (line) ctx.fillText(line, x, y);
+        };
+        ctx.fillStyle = '#b4c6d6'; ctx.font = '17px "PingFang SC", sans-serif';
+        wrap($('dSignature').textContent, 54, 228, 540, 28);
+        wrap($('dPlan').textContent, 54, 296, 540, 28);
+        ctx.fillStyle = '#ffe9be'; ctx.font = '700 20px "PingFang SC", sans-serif';
+        wrap($('dSpeech').textContent, 54, 386, 540, 30);
+        ctx.fillStyle = '#34d899'; ctx.font = '700 14px monospace';
+        ctx.fillText(`${$('dBillingCost').textContent}   ·   ${$('dBillingBadge').textContent}`, 54, 476);
+        const save = () => {
+          const a = document.createElement('a');
+          a.download = `jarvis-mission-${Date.now()}.png`;
+          a.href = cvs.toDataURL('image/png'); a.click();
+          showToast('已导出任务卡 PNG');
+        };
+        const cardImgSrc = state.photoDataUrl || './assets/img/cat-moss-portrait.jpg';
+        const im = new Image();
+        im.onload = () => {
+          ctx.strokeStyle = '#ffbe55'; ctx.strokeRect(644, 134, 250, 266);
+          ctx.drawImage(im, 646, 136, 246, 262); save();
+        };
+        im.onerror = () => {
+          ctx.strokeStyle = 'rgba(56,226,255,0.45)'; ctx.strokeRect(644, 134, 250, 266);
+          ctx.fillStyle = '#38e2ff'; ctx.font = '700 15px monospace';
+          ctx.fillText('SPATIAL LOCK', 706, 272); save();
+        };
+        im.src = cardImgSrc;
+      });
+
+      $('btnVoiceToggle').addEventListener('click', () => {
+        state.voiceEnabled = !state.voiceEnabled;
+        $('btnVoiceToggle').classList.toggle('active', state.voiceEnabled);
+        showToast(state.voiceEnabled ? '语音播报已开启' : '已静音');
+      });
+      $('btnOpenWallet').addEventListener('click', () => { refreshWalletUI(); $('modalWallet').classList.add('open'); });
+      $('btnOpenHardware').addEventListener('click', () => { $('modalHardware').classList.add('open'); });
+      const openIpModal = () => $('modalIp').classList.add('open');
+      $('btnOpenIp').addEventListener('click', openIpModal);
+      $('btnBrandIp').addEventListener('click', openIpModal);
+      $('btnJumpCat3D').addEventListener('click', () => {
+        $('modalIp').classList.remove('open');
+        document.querySelectorAll('[data-cam]').forEach((b) => b.classList.toggle('active', b.dataset.cam === 'chase'));
+        core.setCameraView('chase');
+        showToast('已切换至 3D 猫猫战车特写，可拖拽 360° 环视');
+      });
+      document.querySelectorAll('[data-close]').forEach((b) => {
+        b.addEventListener('click', () => $(b.dataset.close).classList.remove('open'));
+      });
+      $('selectModel').addEventListener('change', (e) => { tp.model = e.target.value; });
+      $('btnSaveManualTP').addEventListener('click', async () => {
+        const k = $('inputManualKey').value.trim();
+        $('inputManualKey').value = '';
+        await tp.setSessionKey(k);
+        refreshWalletUI();
+        $('walletResult').textContent = k ? '已加载到当前运行内存（未写入 localStorage）' : '已清除会话内存密钥';
+      });
+      $('btnOAuthLogin').addEventListener('click', async () => {
+        try {
+          await tp.startOAuthLogin();
+        } catch (err) {
+          $('walletResult').textContent = err.message;
+        }
+      });
+      $('btnOAuthLogout').addEventListener('click', async () => {
+        await tp.logout();
+        refreshWalletUI();
+        $('walletResult').textContent = '已解除当前会话 OAuth 授权';
+      });
+      $('btnRecoveryReauth').addEventListener('click', async () => {
+        try {
+          await tp.startOAuthLogin({
+            pendingMission: { targetName: pendingRetryTarget || $('inputTargetName').value.trim() },
+          });
+        } catch (err) {
+          $('walletResult').textContent = err.message;
+        }
+      });
+      $('btnCheckPricing').addEventListener('click', async () => {
+        $('walletResult').textContent = '正在拉取应用分润价目…';
+        try {
+          const r = await tp.queryProfitSharePricing();
+          $('walletResult').textContent = typeof r.data?.text === 'string' ? r.data.text.slice(0, 600) : JSON.stringify(r.data, null, 2);
+        } catch (err) {
+          $('walletResult').textContent = err.message;
+        }
+      });
+      $('btnOpenTDPortal').addEventListener('click', () => tp.openExternal('https://tokendance.space/billing'));
+      $('btnGoRecharge').addEventListener('click', () => tp.openExternal('https://tokendance.space/billing'));
+      $('btnRetryAfterTopup').addEventListener('click', () => {
+        $('modalWallet').classList.remove('open');
+        dispatchMission(pendingRetryTarget || $('inputTargetName').value.trim());
+      });
+      $('btnApplyRoverCfg').addEventListener('click', async () => {
+        try {
+          const tracker_mode = $('selectTrackerMode').value;
+          const badge_preset = $('selectBadgeColor').value;
+          await bridgeCall('/api/rover/config', { tracker_mode, badge_preset });
+          showToast(`车端已热切至 ${tracker_mode} (${badge_preset})`);
+          $('modalHardware').classList.remove('open');
+        } catch (_) {
+          showToast('中枢或车端未连接');
+        }
+      });
+      $('btnCheckBalance').addEventListener('click', async () => {
+        $('walletResult').textContent = '查询中…';
+        try {
+          const r = await tp.queryBalance();
+          if (r.needPortal) {
+            $('walletResult').textContent = r.message;
+          } else {
+            const b = r.data?.balance || r.data || {};
+            const avail = Number(b.balance ?? b.credits ?? 0);
+            const total = Number(b.credits ?? avail);
+            const used = Number(b.credits_used ?? 0);
+            $('walletResult').textContent = `可用余额：¥${(avail / 1_000_000).toFixed(4)}（总额 ¥${(total / 1_000_000).toFixed(4)} · 已消耗 ¥${(used / 1_000_000).toFixed(5)}）`;
+          }
+        } catch (err) { $('walletResult').textContent = err.message; }
+      });
+      $('btnRedeem').addEventListener('click', async () => {
+        $('walletResult').textContent = '核销中…';
+        try { const r = await tp.redeemCode($('inputRedeemCode').value); $('walletResult').textContent = r.message || '核销成功'; }
+        catch (err) { $('walletResult').textContent = err.message; }
+      });
+      $('btnSaveBridge').addEventListener('click', () => {
+        state.bridgeUrl = $('inputBridgeUrl').value.trim().replace(/\/$/, '');
+        localStorage.setItem('jarvis_bridge_url', state.bridgeUrl);
+        showToast('正在连接中枢…'); pollBridge();
+      });
+      $('btnSaveX5').addEventListener('click', async () => {
+        try { await bridgeCall('/api/config/x5', { x5_url: $('inputX5Url').value.trim() }); showToast('车端地址已同步'); $('modalHardware').classList.remove('open'); }
+        catch (_) { showToast('中枢未连接'); }
+      });
+
+      function switchMob(tab) {
+        document.querySelectorAll('#mobileTabs button').forEach((b) => b.classList.toggle('active', b.dataset.mob === tab));
+        $('panelLeft').classList.toggle('mob-show', tab === 'left');
+        $('panelRight').classList.toggle('mob-show', tab === 'right');
+      }
+      document.querySelectorAll('#mobileTabs button').forEach((b) => {
+        b.addEventListener('click', () => switchMob(b.dataset.mob));
+      });
+
+      // 启动同步：检查本机中枢 TokenPay 内存态 + 处理官方 PKCE OAuth 回调
+      (async function initTokenPaySession() {
+        tp.setBridgeContext(state.bridgeUrl, state.bridgeOnline);
+        await tp.syncBridgeStatus();
+        const cb = await tp.handleOAuthCallback(state.bridgeUrl);
+        refreshWalletUI();
+        if (cb && cb.handled) {
+          showToast(cb.message || (cb.ok ? 'TokenDance OAuth 授权完成' : '授权未完成'));
+          if (cb.ok && cb.pendingMission?.targetName) {
+            $('inputTargetName').value = cb.pendingMission.targetName;
+            setTimeout(() => dispatchMission(cb.pendingMission.targetName), 500);
+          }
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>
